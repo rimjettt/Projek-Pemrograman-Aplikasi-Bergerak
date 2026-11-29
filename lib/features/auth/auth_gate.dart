@@ -1,4 +1,4 @@
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -14,13 +14,10 @@ class AuthGate extends StatelessWidget {
   static final AuthService _authService = AuthService();
 
   Future<void> _saveProfile(
-      String uid,
-      StudentProfile profile,
-      ) async {
-    await FirebaseFirestore.instance
-        .collection('pengguna')
-        .doc(uid)
-        .update({
+    String uid,
+    StudentProfile profile,
+  ) async {
+    await FirebaseFirestore.instance.collection('pengguna').doc(uid).update({
       'nama': profile.name.trim(),
       'nim': profile.nim.trim(),
     });
@@ -31,7 +28,6 @@ class AuthGate extends StatelessWidget {
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),
       builder: (context, snapshot) {
-
         // Menunggu status autentikasi
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
@@ -56,11 +52,11 @@ class AuthGate extends StatelessWidget {
         if (user == null) {
           return AuthScreen(
             onRegistrationSuccess: (
-                name,
-                nim,
-                email,
-                password,
-                ) {
+              name,
+              nim,
+              email,
+              password,
+            ) {
               return _authService.register(
                 name: name,
                 nim: nim,
@@ -83,11 +79,8 @@ class AuthGate extends StatelessWidget {
               .collection('pengguna')
               .doc(user.uid)
               .get(),
-
           builder: (context, roleSnapshot) {
-
-            if (roleSnapshot.connectionState ==
-                ConnectionState.waiting) {
+            if (roleSnapshot.connectionState == ConnectionState.waiting) {
               return const Scaffold(
                 body: Center(
                   child: CircularProgressIndicator(),
@@ -95,10 +88,14 @@ class AuthGate extends StatelessWidget {
               );
             }
 
+            if (roleSnapshot.hasError) {
+              return _errorPage(
+                'Data akun gagal dimuat. Coba masuk kembali.',
+              );
+            }
+
             // Jika profil tidak ditemukan
-            if (roleSnapshot.hasError ||
-                !roleSnapshot.hasData ||
-                !roleSnapshot.data!.exists) {
+            if (!roleSnapshot.hasData || !roleSnapshot.data!.exists) {
               return _errorPage(
                 'Data akun tidak ditemukan.',
               );
@@ -112,24 +109,32 @@ class AuthGate extends StatelessWidget {
               );
             }
 
-            final role = data['peran']
-                ?.toString()
-                .trim()
-                .toLowerCase();
+            final role = data['peran']?.toString().trim().toLowerCase();
 
             // Jika akun adalah ADMIN
             if (role == 'admin') {
+              if (!kIsWeb) {
+                return _errorPage('Akun admin hanya bisa digunakan di web.');
+              }
               return const AdminLayout();
             }
 
             // Jika akun adalah USER
             if (role == 'user') {
+              final isMobile = !kIsWeb &&
+                  (defaultTargetPlatform == TargetPlatform.android ||
+                      defaultTargetPlatform == TargetPlatform.iOS);
+              if (!isMobile) {
+                return _errorPage(
+                  'Gunakan aplikasi PustakaKu di Android atau iOS untuk masuk sebagai mahasiswa.',
+                );
+              }
+
               return FutureBuilder<StudentProfile>(
                 future: _authService.getStudentProfile(
                   user.uid,
                 ),
                 builder: (context, profileSnapshot) {
-
                   if (profileSnapshot.connectionState ==
                       ConnectionState.waiting) {
                     return const Scaffold(
@@ -139,8 +144,7 @@ class AuthGate extends StatelessWidget {
                     );
                   }
 
-                  if (profileSnapshot.hasError ||
-                      !profileSnapshot.hasData) {
+                  if (profileSnapshot.hasError || !profileSnapshot.hasData) {
                     return _errorPage(
                       'Data profil pengguna tidak ditemukan.',
                     );
@@ -150,12 +154,8 @@ class AuthGate extends StatelessWidget {
 
                   return LibraryHome(
                     profile: profile,
-                    onSaveProfile: (updatedProfile) {
-                       _saveProfile(
-                        user.uid,
-                        updatedProfile,
-                      );
-                    },
+                    onSaveProfile: (updatedProfile) =>
+                        _saveProfile(user.uid, updatedProfile),
                     onLogout: () {
                       _authService.logout();
                     },

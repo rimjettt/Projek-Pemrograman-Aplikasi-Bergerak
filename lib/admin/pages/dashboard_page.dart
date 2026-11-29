@@ -1,14 +1,56 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+
+import '../../data/book_repository.dart';
+import '../../data/loan_repository.dart';
+import '../../data/violation_repository.dart';
+import '../../models/book.dart';
 import '../core/constants/app_colors.dart';
 import '../widgets/admin_data_table.dart';
 import '../widgets/admin_page_frame.dart';
 import '../widgets/stat_card.dart';
 
-class DashboardPage extends StatelessWidget {
+class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key});
 
   @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  late final _books = BookRepository().watchBooks();
+  late final _loans = LoanRepository().watch();
+  late final _verifications = ViolationRepository().watch();
+  late final _students = FirebaseFirestore.instance
+      .collection('pengguna')
+      .where('peran', isEqualTo: 'user')
+      .snapshots();
+
+  @override
   Widget build(BuildContext context) {
+    return StreamBuilder<List<LoanRecord>>(
+      stream: _loans,
+      builder: (context, loans) => StreamBuilder<List<Book>>(
+        stream: _books,
+        builder: (context, books) => StreamBuilder(
+          stream: _students,
+          builder: (context, students) {
+            if (loans.hasError || books.hasError || students.hasError) {
+              return const Center(child: Text('Ringkasan gagal dimuat.'));
+            }
+            if (!loans.hasData || !books.hasData || !students.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            return _buildDashboard(context, books.data!.length,
+                students.data!.docs.length, loans.data!);
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDashboard(BuildContext context, int bookCount, int studentCount,
+      List<LoanRecord> records) {
     return SingleChildScrollView(
       child: AdminPageFrame(
         child: LayoutBuilder(
@@ -17,13 +59,24 @@ class DashboardPage extends StatelessWidget {
             children: [
               _buildWelcome(context),
               const SizedBox(height: 24),
-              _buildStatistics(constraints.maxWidth),
+              _buildStatistics(
+                  constraints.maxWidth, bookCount, studentCount, records),
               const SizedBox(height: 24),
-              const _FineActivityChartCard(),
+              StreamBuilder<Map<String, ViolationVerification>>(
+                stream: _verifications,
+                builder: (context, snapshot) => _FineActivityChartCard(
+                  totals: monthlyFineTotals(
+                    snapshot.data?.values ?? const [],
+                    DateTime.now().year,
+                  ),
+                  loading: !snapshot.hasData && !snapshot.hasError,
+                  failed: snapshot.hasError,
+                ),
+              ),
               const SizedBox(height: 24),
-              const _ActivityChartCard(),
+              _ActivityChartCard(records: records),
               const SizedBox(height: 24),
-              const _RecentLoansCard(),
+              _RecentLoansCard(records: records),
             ],
           ),
         ),
@@ -38,27 +91,37 @@ class DashboardPage extends StatelessWidget {
         Text(
           'Selamat Datang, Admin',
           style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-            color: AppColors.textPrimary,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.5,
-          ),
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+              ),
         ),
         const SizedBox(height: 6),
         Text(
           'Berikut ringkasan aktivitas perpustakaan PustakaKu.',
-          style: Theme.of(context).textTheme.bodyLarge
+          style: Theme.of(context)
+              .textTheme
+              .bodyLarge
               ?.copyWith(color: AppColors.textSecondary),
         ),
       ],
     );
   }
 
-  Widget _buildStatistics(double width) {
+  Widget _buildStatistics(
+      double width, int bookCount, int studentCount, List<LoanRecord> records) {
+    final active = records
+        .where((loan) =>
+            loan.status == LoanStatus.approved ||
+            loan.status == LoanStatus.returning)
+        .length;
+    final pending =
+        records.where((loan) => loan.status == LoanStatus.pending).length;
     final columns = width >= 1050
         ? 4
         : width >= 600
-        ? 2
-        : 1;
+            ? 2
+            : 1;
     final cardWidth = (width - 16 * (columns - 1)) / columns;
     return GridView.count(
       crossAxisCount: columns,
@@ -67,28 +130,28 @@ class DashboardPage extends StatelessWidget {
       childAspectRatio: cardWidth / 172,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      children: const [
+      children: [
         StatCard(
           title: 'Total Buku',
-          value: '2.480',
+          value: bookCount.toString(),
           icon: Icons.menu_book_outlined,
           iconColor: AppColors.navy,
         ),
         StatCard(
           title: 'Total Mahasiswa',
-          value: '1.254',
+          value: studentCount.toString(),
           icon: Icons.groups_outlined,
           iconColor: AppColors.accent,
         ),
         StatCard(
           title: 'Peminjaman Aktif',
-          value: '186',
+          value: active.toString(),
           icon: Icons.bookmark_added_outlined,
           iconColor: Color(0xFF568C6B),
         ),
         StatCard(
           title: 'Menunggu Persetujuan',
-          value: '24',
+          value: pending.toString(),
           icon: Icons.pending_actions_outlined,
           iconColor: Color(0xFFB77C32),
         ),
@@ -97,44 +160,43 @@ class DashboardPage extends StatelessWidget {
   }
 }
 
-
 class _FineActivityChartCard extends StatelessWidget {
-  const _FineActivityChartCard();
+  const _FineActivityChartCard({
+    required this.totals,
+    required this.loading,
+    required this.failed,
+  });
 
-  // DATA DEMO: total nominal denda setiap bulan.
-  static const List<double> _fineValues = [
-    150000,
-    250000,
-    100000,
-    350000,
-    200000,
-    450000,
-    300000,
-    500000,
-    175000,
-    400000,
-    600000,
-    275000,
-  ];
+  final List<int> totals;
+  final bool loading;
+  final bool failed;
 
   static const List<String> _months = [
-    'Jan', 'Feb', 'Mar', 'Apr',
-    'Mei', 'Jun', 'Jul', 'Agu',
-    'Sep', 'Okt', 'Nov', 'Des',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
   ];
-
-  String _rupiah(double value) {
-    return 'Rp${value.toStringAsFixed(0).replaceAllMapped(
-      RegExp(r'\B(?=(\d{3})+(?!\d))'),
-          (match) => '.',
-    )}';
-  }
 
   @override
   Widget build(BuildContext context) {
-    final total = _fineValues.reduce((a, b) => a + b);
-    final maxValue = _fineValues.reduce((a, b) => a > b ? a : b);
-    final maxIndex = _fineValues.indexOf(maxValue);
+    final total = totals.fold(0, (runningTotal, amount) => runningTotal + amount);
+    final highest = totals.reduce((a, b) => a > b ? a : b);
+    final summary = failed
+        ? 'Data denda gagal dimuat.'
+        : loading
+            ? 'Memuat data denda…'
+            : highest == 0
+                ? 'Belum ada denda tercatat tahun ini.'
+                : 'Tertinggi: ${_months[totals.indexOf(highest)]} • ${formatRupiah(highest)}';
 
     return Card(
       child: Padding(
@@ -145,16 +207,16 @@ class _FineActivityChartCard extends StatelessWidget {
             Text(
               'Aktivitas Denda',
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                color: AppColors.textPrimary,
-                fontWeight: FontWeight.w700,
-              ),
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
             ),
             const SizedBox(height: 4),
             Text(
-              'Total nominal denda berdasarkan bulan',
+              'Total nominal denda berdasarkan bulan • ',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: AppColors.textSecondary,
-              ),
+                    color: AppColors.textSecondary,
+                  ),
             ),
             const SizedBox(height: 18),
             Container(
@@ -176,15 +238,16 @@ class _FineActivityChartCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Total Denda (Data Demo)',
+                          'Total Denda',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                         Text(
-                          _rupiah(total),
-                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.textPrimary,
-                          ),
+                          failed || loading ? '—' : formatRupiah(total),
+                          style:
+                              Theme.of(context).textTheme.titleLarge?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.textPrimary,
+                                  ),
                         ),
                       ],
                     ),
@@ -194,7 +257,7 @@ class _FineActivityChartCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              'Tertinggi: ${_months[maxIndex]} • ${_rupiah(maxValue)}',
+              summary,
               style: const TextStyle(
                 color: AppColors.textSecondary,
                 fontWeight: FontWeight.w600,
@@ -205,7 +268,8 @@ class _FineActivityChartCard extends StatelessWidget {
               height: 220,
               width: double.infinity,
               child: CustomPaint(
-                painter: _FineChartPainter(_fineValues, _months),
+                painter: _FineChartPainter(
+                    totals.map((value) => value.toDouble()).toList(), _months),
               ),
             ),
           ],
@@ -230,7 +294,7 @@ class _FineChartPainter extends CustomPainter {
 
     final chartWidth = size.width - left - right;
     final chartHeight = size.height - top - bottom;
-    final maxValue = values.reduce((a, b) => a > b ? a : b);
+    final maxValue = values.fold<double>(1, (a, b) => a > b ? a : b);
     final barWidth = chartWidth / values.length * 0.52;
     final slotWidth = chartWidth / values.length;
 
@@ -285,16 +349,43 @@ class _FineChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _FineChartPainter oldDelegate) {
-    return oldDelegate.values != values ||
-        oldDelegate.months != months;
+    return oldDelegate.values != values || oldDelegate.months != months;
   }
 }
 
 class _ActivityChartCard extends StatelessWidget {
-  const _ActivityChartCard();
+  const _ActivityChartCard({required this.records});
+  final List<LoanRecord> records;
 
   @override
   Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final months =
+        List.generate(6, (index) => DateTime(now.year, now.month - 5 + index));
+    const names = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'Mei',
+      'Jun',
+      'Jul',
+      'Agu',
+      'Sep',
+      'Okt',
+      'Nov',
+      'Des'
+    ];
+    final counts = [
+      for (final month in months)
+        records
+            .where((loan) =>
+                loan.dueDate != null &&
+                loan.requestedDate.year == month.year &&
+                loan.requestedDate.month == month.month)
+            .length
+            .toDouble(),
+    ];
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 22, 24, 16),
@@ -304,21 +395,25 @@ class _ActivityChartCard extends StatelessWidget {
             Text(
               'Aktivitas Peminjaman',
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                color: AppColors.textPrimary,
-                fontWeight: FontWeight.w700,
-              ),
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
             ),
             const SizedBox(height: 4),
             Text(
               'Jumlah peminjaman buku selama enam bulan terakhir',
-              style: Theme.of(context).textTheme.bodyMedium
+              style: Theme.of(context)
+                  .textTheme
+                  .bodyMedium
                   ?.copyWith(color: AppColors.textSecondary),
             ),
             const SizedBox(height: 20),
-            const SizedBox(
+            SizedBox(
               height: 230,
               width: double.infinity,
-              child: CustomPaint(painter: _ActivityChartPainter()),
+              child: CustomPaint(
+                  painter: _ActivityChartPainter(counts,
+                      [for (final month in months) names[month.month - 1]])),
             ),
           ],
         ),
@@ -328,17 +423,9 @@ class _ActivityChartCard extends StatelessWidget {
 }
 
 class _ActivityChartPainter extends CustomPainter {
-  const _ActivityChartPainter();
-
-  static const List<double> _values = [34, 48, 41, 66, 58, 83];
-  static const List<String> _months = [
-    'Jun',
-    'Jul',
-    'Agu',
-    'Sep',
-    'Okt',
-    'Nov',
-  ];
+  const _ActivityChartPainter(this._values, this._months);
+  final List<double> _values;
+  final List<String> _months;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -357,6 +444,8 @@ class _ActivityChartPainter extends CustomPainter {
       fontFamily: ThemeData().textTheme.bodySmall?.fontFamily,
     );
 
+    final maxValue = _values.fold<double>(4, (a, b) => a > b ? a : b);
+    final axisMax = (maxValue / 4).ceil() * 4;
     for (var index = 0; index <= 4; index++) {
       final y = top + chartHeight * index / 4;
       canvas.drawLine(
@@ -366,7 +455,7 @@ class _ActivityChartPainter extends CustomPainter {
       );
       _drawLabel(
         canvas,
-        '${100 - index * 25}',
+        '${axisMax - index * (axisMax ~/ 4)}',
         Offset(0, y - 7),
         labelStyle,
         width: left - 8,
@@ -376,7 +465,7 @@ class _ActivityChartPainter extends CustomPainter {
 
     final points = List<Offset>.generate(_values.length, (index) {
       final x = left + chartWidth * index / (_values.length - 1);
-      final y = top + chartHeight * (1 - _values[index] / 100);
+      final y = top + chartHeight * (1 - _values[index] / axisMax);
       return Offset(x, y);
     });
 
@@ -442,49 +531,13 @@ class _ActivityChartPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ActivityChartPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _ActivityChartPainter oldDelegate) =>
+      oldDelegate._values != _values || oldDelegate._months != _months;
 }
 
 class _RecentLoansCard extends StatelessWidget {
-  const _RecentLoansCard();
-
-  static const List<_Loan> _loans = [
-    _Loan(
-      'Alya Putri',
-      'Laut Bercerita',
-      '17 Nov 2026',
-      '24 Nov 2026',
-      'Aktif',
-    ),
-    _Loan(
-      'Bima Pratama',
-      'Bumi Manusia',
-      '17 Nov 2026',
-      '24 Nov 2026',
-      'Menunggu',
-    ),
-    _Loan(
-      'Citra Lestari',
-      'Filosofi Teras',
-      '16 Nov 2026',
-      '23 Nov 2026',
-      'Aktif',
-    ),
-    _Loan(
-      'Danu Saputra',
-      'Atomic Habits',
-      '16 Nov 2026',
-      '23 Nov 2026',
-      'Terlambat',
-    ),
-    _Loan(
-      'Eka Wulandari',
-      'Laskar Pelangi',
-      '15 Nov 2026',
-      '22 Nov 2026',
-      'Aktif',
-    ),
-  ];
+  const _RecentLoansCard({required this.records});
+  final List<LoanRecord> records;
 
   @override
   Widget build(BuildContext context) {
@@ -497,14 +550,16 @@ class _RecentLoansCard extends StatelessWidget {
             Text(
               'Peminjaman Terbaru',
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                color: AppColors.textPrimary,
-                fontWeight: FontWeight.w700,
-              ),
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
             ),
             const SizedBox(height: 4),
             Text(
               'Daftar transaksi peminjaman buku terbaru',
-              style: Theme.of(context).textTheme.bodyMedium
+              style: Theme.of(context)
+                  .textTheme
+                  .bodyMedium
                   ?.copyWith(color: AppColors.textSecondary),
             ),
             const SizedBox(height: 12),
@@ -523,22 +578,23 @@ class _RecentLoansCard extends StatelessWidget {
                 DataColumn(label: AdminTableHeading('JATUH TEMPO', width: 130)),
                 DataColumn(label: AdminTableHeading('STATUS', width: 100)),
               ],
-              rows: _loans.map((loan) {
+              rows: records.take(5).map((loan) {
                 return DataRow(
                   cells: [
                     DataCell(
                       Text(
-                        loan.student,
+                        loan.borrower,
                         style: const TextStyle(
                           color: AppColors.textPrimary,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
-                    DataCell(Text(loan.book)),
-                    DataCell(Text(loan.borrowedAt)),
-                    DataCell(Text(loan.dueAt)),
-                    DataCell(_StatusBadge(status: loan.status)),
+                    DataCell(Text(loan.title)),
+                    DataCell(Text(loanDate(loan.requestedDate))),
+                    DataCell(Text(
+                        loan.dueDate == null ? '-' : loanDate(loan.dueDate!))),
+                    DataCell(_StatusBadge(status: loan.status.label)),
                   ],
                 );
               }).toList(),
@@ -571,25 +627,11 @@ class _StatusBadge extends StatelessWidget {
       ),
       child: Text(
         status,
-        style: Theme.of(context).textTheme.labelSmall
+        style: Theme.of(context)
+            .textTheme
+            .labelSmall
             ?.copyWith(color: foregroundColor, fontWeight: FontWeight.w700),
       ),
     );
   }
-}
-
-class _Loan {
-  const _Loan(
-    this.student,
-    this.book,
-    this.borrowedAt,
-    this.dueAt,
-    this.status,
-  );
-
-  final String student;
-  final String book;
-  final String borrowedAt;
-  final String dueAt;
-  final String status;
 }

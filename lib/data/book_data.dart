@@ -2,7 +2,7 @@ import '../models/book.dart';
 
 final List<Book> initialBooks = [
   Book(
-    id: 1,
+    id: 'seed-1',
     title: 'Clean Code: A Handbook of Agile Software Craftsmanship',
     author: 'Robert C. Martin',
     category: 'Rekayasa Perangkat Lunak',
@@ -14,7 +14,7 @@ final List<Book> initialBooks = [
     description: 'Membahas praktik penulisan kode yang mudah dibaca, dirawat, dan diuji melalui contoh serta prinsip pengembangan perangkat lunak.',
   ),
   Book(
-    id: 2,
+    id: 'seed-2',
     title: 'The Pragmatic Programmer: 20th Anniversary Edition',
     author: 'David Thomas dan Andrew Hunt',
     category: 'Pemrograman',
@@ -26,7 +26,7 @@ final List<Book> initialBooks = [
     description: 'Berisi pendekatan praktis, kebiasaan kerja, dan kiat untuk meningkatkan kualitas serta produktivitas dalam pengembangan perangkat lunak.',
   ),
   Book(
-    id: 3,
+    id: 'seed-3',
     title: 'Introduction to Algorithms (Fourth Edition)',
     author: 'Thomas H. Cormen, Charles E. Leiserson, Ronald L. Rivest, dan Clifford Stein',
     category: 'Algoritma',
@@ -38,7 +38,7 @@ final List<Book> initialBooks = [
     description: 'Buku teks algoritma yang mengulas analisis kompleksitas, struktur data, pengurutan, pemrograman dinamis, graf, dan teknik desain algoritma.',
   ),
   Book(
-    id: 4,
+    id: 'seed-4',
     title: 'Database System Concepts (Seventh Edition)',
     author: 'Abraham Silberschatz, Henry F. Korth, dan S. Sudarshan',
     category: 'Basis Data',
@@ -50,7 +50,7 @@ final List<Book> initialBooks = [
     description: 'Menjelaskan model relasional, SQL, desain basis data, transaksi, penyimpanan, dan konsep pengelolaan sistem basis data.',
   ),
   Book(
-    id: 5,
+    id: 'seed-5',
     title: "Don't Make Me Think, Revisited (Third Edition)",
     author: 'Steve Krug',
     category: 'UI/UX',
@@ -62,7 +62,7 @@ final List<Book> initialBooks = [
     description: 'Membahas prinsip kemudahan penggunaan website dan aplikasi, navigasi yang intuitif, serta pengujian usability sederhana.',
   ),
   Book(
-    id: 6,
+    id: 'seed-6',
     title: 'The Design of Everyday Things (Revised and Expanded Edition)',
     author: 'Don Norman',
     category: 'UI/UX',

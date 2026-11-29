@@ -1,4 +1,3 @@
-
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/student_profile.dart';
@@ -14,8 +13,7 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    UserCredential credential =
-    await _auth.createUserWithEmailAndPassword(
+    UserCredential credential = await _auth.createUserWithEmailAndPassword(
       email: email.trim(),
       password: password,
     );
@@ -30,7 +28,7 @@ class AuthService {
       await _firestore.collection('pengguna').doc(user.uid).set({
         'nama': name.trim(),
         'nim': nim.trim(),
-        'email': email.trim(),
+        'email': user.email ?? email.trim(),
         'peran': 'user',
         'createdAt': FieldValue.serverTimestamp(),
       });
@@ -59,13 +57,8 @@ class AuthService {
     }
 
     try {
-      print('LOGIN UID: ${user.uid}');
-      print('LOGIN EMAIL: ${user.email}');
-
-      final document = await _firestore
-          .collection('pengguna')
-          .doc(user.uid)
-          .get();
+      final document =
+          await _firestore.collection('pengguna').doc(user.uid).get();
 
       if (!document.exists || document.data() == null) {
         throw Exception(
@@ -75,21 +68,14 @@ class AuthService {
 
       final data = document.data()!;
 
-      final role = data['peran']
-          ?.toString()
-          .trim()
-          .toLowerCase();
-
-      print('LOGIN ROLE: $role');
+      final role = data['peran']?.toString().trim().toLowerCase();
 
       if (role != 'admin' && role != 'user') {
         throw Exception('Peran akun tidak valid: $role');
       }
 
       return role!;
-    } catch (e) {
-      print('ERROR LOGIN: $e');
-
+    } catch (_) {
       await _auth.signOut();
 
       rethrow;
@@ -98,10 +84,7 @@ class AuthService {
 
   // MENGAMBIL PROFIL MAHASISWA
   Future<StudentProfile> getStudentProfile(String uid) async {
-    final document = await _firestore
-        .collection('pengguna')
-        .doc(uid)
-        .get();
+    final document = await _firestore.collection('pengguna').doc(uid).get();
 
     if (!document.exists || document.data() == null) {
       throw Exception('Data profil mahasiswa tidak ditemukan.');
@@ -112,7 +95,7 @@ class AuthService {
     return StudentProfile(
       name: data['nama'] ?? '',
       nim: data['nim'] ?? '',
-      email: data['email'] ?? '',
+      email: _auth.currentUser?.email ?? data['email'] ?? '',
     );
   }
 

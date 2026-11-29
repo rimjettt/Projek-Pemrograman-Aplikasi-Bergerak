@@ -1,6 +1,5 @@
 import 'book.dart';
 
-
 class LoanHistory {
   final Book book;
   final String activity;
@@ -9,6 +8,8 @@ class LoanHistory {
   final String? condition;
   final String? notes;
   final String? photoPath;
+  final String? fineLoanId;
+  final String? fineReason;
 
   const LoanHistory({
     required this.book,
@@ -18,5 +19,7 @@ class LoanHistory {
     this.condition,
     this.notes,
     this.photoPath,
+    this.fineLoanId,
+    this.fineReason,
   });
 }

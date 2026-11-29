@@ -1,0 +1,177 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isLoggedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isLoggedIn()
+        && exists(/databases/$(database)/documents/pengguna/$(request.auth.uid))
+        && get(/databases/$(database)/documents/pengguna/$(request.auth.uid)).data.peran == 'admin';
+    }
+
+    match /pengguna/{userId} {
+      // User membaca profil sendiri, admin membaca semua profil
+      allow read: if isLoggedIn() && (request.auth.uid == userId || isAdmin());
+      // Registrasi hanya boleh membuat akun dengan peran user
+      allow create: if isLoggedIn()
+        && request.auth.uid == userId
+        && !request.resource.data.keys().hasAny(['suspended'])
+        && request.resource.data.peran == 'user'
+        && request.resource.data.email == request.auth.token.email;
+      // User tidak boleh mengubah peran atau email sendiri
+      allow update: if isAdmin() || (
+        isLoggedIn()
+        && request.auth.uid == userId
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['suspended'])
+        && request.resource.data.peran == resource.data.peran
+        && request.resource.data.email == resource.data.email
+      );
+      // Hanya admin yang boleh menghapus profil
+      allow delete: if isAdmin();
+    }
+
+    match /pengguna/{uid}/favorit/{bookId} {
+      allow read, delete: if isLoggedIn() && uid == request.auth.uid;
+      allow create: if isLoggedIn() && uid == request.auth.uid
+        && exists(/databases/$(database)/documents/buku/$(bookId))
+        && request.resource.data.keys().hasOnly(['createdAt'])
+        && request.resource.data.createdAt == request.time;
+    }
+
+    match /buku/{bookId} {
+      allow read: if isLoggedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.title is string
+        && request.resource.data.author is string
+        && request.resource.data.category is string
+        && request.resource.data.stock is int
+        && request.resource.data.stock >= 0;
+      allow delete: if isAdmin() && resource.data.get('activeLoans', 0) == 0;
+    }
+
+    function ownsLoan(data) {
+      return isLoggedIn() && data.uid == request.auth.uid;
+    }
+
+    function loanPath(id) {
+      return /databases/$(database)/documents/peminjaman/$(id);
+    }
+
+    function lockPath(data) {
+      let key = data.uid + '_' + data.bookId;
+      return /databases/$(database)/documents/pinjamanAktif/$(key);
+    }
+
+    function validReturn(data) {
+      return data.returnCondition in ['Baik', 'Rusak ringan', 'Rusak berat', 'Hilang']
+        && data.returnNotes is string && data.returnNotes.size() <= 1000
+        && data.returnPhoto is bytes && data.returnPhoto.size() > 0
+        && data.returnPhoto.size() <= 512000
+        && data.returnRequestedAt == request.time;
+    }
+
+    function canBorrow() {
+      let profile = /databases/$(database)/documents/pengguna/$(request.auth.uid);
+      return exists(profile)
+        && get(profile).data.peran == 'user'
+        && get(profile).data.get('suspended', false) == false;
+    }
+
+    match /pelanggaran/{id} {
+      function validFine() {
+        return request.resource.data.fineAmount is int
+          && request.resource.data.fineAmount >= 0
+          && request.resource.data.fineAmount <= 9007199254740991;
+      }
+
+      allow get: if isAdmin() || (isLoggedIn() && ownsLoan(get(loanPath(id)).data));
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && exists(loanPath(id))
+        && request.resource.data.keys().hasOnly(['verifiedAt', 'fineAmount'])
+        && request.resource.data.verifiedAt == request.time
+        && validFine();
+      allow update: if isAdmin()
+        && exists(loanPath(id))
+        && resource.data.get('paidAt', null) == null
+        && (
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fineAmount']) && validFine())
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paidAt'])
+            && resource.data.fineAmount > 0
+            && request.resource.data.paidAt == request.time)
+        );
+    }
+
+    match /peminjaman/{id} {
+      allow read: if isAdmin() || ownsLoan(resource.data);
+      allow create: if ownsLoan(request.resource.data) && canBorrow()
+        && request.resource.data.keys().hasOnly([
+          'uid', 'bookId', 'title', 'borrower', 'initialCondition',
+          'status', 'requestedDate', 'updatedAt'
+        ])
+        && request.resource.data.bookId is string
+        && request.resource.data.title is string
+        && request.resource.data.borrower is string
+        && request.resource.data.initialCondition is string
+        && request.resource.data.requestedDate is timestamp
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.status == 'pending'
+        && getAfter(lockPath(request.resource.data)).data.loanId == id;
+      allow update: if validLoanChange();
+    }
+
+    function validLoanChange() {
+      let before = resource.data;
+      let after = request.resource.data;
+      let fields = after.diff(before).affectedKeys();
+      let book = /databases/$(database)/documents/buku/$(before.bookId);
+      return after.updatedAt == request.time && (
+        (before.status == 'pending' && after.status == 'cancelled'
+          && ownsLoan(before) && fields.hasOnly(['status', 'updatedAt'])
+          && !existsAfter(lockPath(before)))
+        || (before.status == 'approved' && after.status == 'returning'
+          && ownsLoan(before) && validReturn(after)
+          && fields.hasOnly(['status', 'updatedAt', 'returnCondition',
+            'returnNotes', 'returnPhoto', 'returnRequestedAt']))
+        || (before.status == 'pending' && after.status == 'approved'
+          && isAdmin() && after.dueDate is timestamp
+          && fields.hasOnly(['status', 'updatedAt', 'dueDate', 'initialCondition', 'initialPhoto'])
+          && after.initialCondition in ['Baik', 'Rusak ringan', 'Rusak berat']
+          && after.initialPhoto is bytes && after.initialPhoto.size() > 0
+          && after.initialPhoto.size() <= 512000
+          && getAfter(book).data.stock == get(book).data.stock - 1
+          && getAfter(book).data.activeLoans == get(book).data.get('activeLoans', 0) + 1)
+        || (before.status == 'pending' && after.status == 'rejected'
+          && isAdmin() && fields.hasOnly(['status', 'updatedAt'])
+          && !existsAfter(lockPath(before)))
+        || (before.status == 'returning' && after.status == 'returned'
+          && isAdmin() && fields.hasOnly(['status', 'updatedAt'])
+          && !existsAfter(lockPath(before))
+          && getAfter(book).data.stock == get(book).data.stock + (before.returnCondition == 'Baik' ? 1 : 0)
+          && getAfter(book).data.activeLoans == get(book).data.activeLoans - 1)
+      );
+    }
+
+    match /pinjamanAktif/{id} {
+      allow get: if isAdmin() || (isLoggedIn() && (
+        (resource != null && ownsLoan(resource.data))
+        || (resource == null && id.matches(request.auth.uid + '_.*'))
+      ));
+      allow create: if ownsLoan(request.resource.data) && canBorrow()
+        && request.resource.data.keys().hasOnly(['uid', 'bookId', 'loanId'])
+        && id == request.resource.data.uid + '_' + request.resource.data.bookId
+        && getAfter(loanPath(request.resource.data.loanId)).data.uid == request.auth.uid
+        && getAfter(loanPath(request.resource.data.loanId)).data.bookId == request.resource.data.bookId
+        && getAfter(loanPath(request.resource.data.loanId)).data.status == 'pending';
+      allow delete: if (isAdmin() || ownsLoan(resource.data))
+        && getAfter(loanPath(resource.data.loanId)).data.status in ['cancelled', 'rejected', 'returned'];
+    }
+
+    // Koleksi lain belum dibuka
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

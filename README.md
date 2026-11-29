@@ -4,11 +4,9 @@ Aplikasi perpustakaan digital sederhana menggunakan Flutter dan Dart.
 
 ## Cara menjalankan
 
-1. Pastikan Flutter SDK sudah terpasang.
-2. Buka folder proyek `pustakaku_flutter` di Android Studio atau VS Code.
-3. Jalankan `flutter pub get` pada terminal.
-4. Jalankan aplikasi dengan `flutter run`.
+Di folder proyek, jalankan `flutter pub get`. Jalankan `flutter run -d chrome` untuk web admin, atau pilih emulator atau perangkat Android untuk aplikasi mahasiswa. Web dan Android terhubung ke Firebase `pustakakudatabase`.
 
+Admin masuk dengan akun yang disiapkan pengelola. Untuk mahasiswa, daftar melalui halaman masuk PustakaKu. Kedua peran memakai Firebase Authentication dan profil Firestore di `pengguna/{uid}`.
 ## Struktur file Dart
 
 ```text
@@ -61,15 +59,11 @@ lib/
 - `widgets/`: komponen tampilan yang digunakan lebih dari satu fitur.
 - `core/`: warna dan fungsi pendukung aplikasi, termasuk format tanggal.
 
-## Alur peminjaman, pengembalian, dan riwayat
+## Alur demo
 
-1. Saat peminjaman diajukan, pengajuan ditambahkan ke halaman Pinjaman, stok simulasi dikurangi satu, dan aktivitas `Peminjaman Buku` dicatat ke Riwayat dengan status `Menunggu persetujuan`.
-2. Saat pengajuan dibatalkan, data peminjaman dihapus dari daftar aktif, stok simulasi dikembalikan, dan aktivitas `Pembatalan Peminjaman` dicatat ke Riwayat dengan status `Dibatalkan`.
-3. Saat tombol `Ajukan Pengembalian` dipilih, status pengembalian berubah menjadi `Sedang Diproses`. Tombol aksi diganti dengan informasi bahwa pengembalian menunggu pemeriksaan petugas, lalu aktivitas `Pengajuan Pengembalian` dicatat ke Riwayat.
-4. Riwayat ditampilkan dari aktivitas terbaru ke aktivitas sebelumnya.
+1. Dari web admin, tambah buku lengkap dengan stok dan deskripsi. Buka Katalog di Android dan pilih buku tersebut untuk melihat deskripsi.
+2. Dari Android, ajukan pinjaman. Di web, buka Peminjaman lalu klik Setujui. Catat kondisi eksemplar, pilih foto awal, dan simpan. Stok berkurang. Status, jatuh tempo, dan bukti kondisi awal muncul di Android.
+3. Dari Android, ajukan pengembalian dengan kondisi dan foto. Dari web, periksa foto awal dan foto pengembalian, lalu verifikasi. Eksemplar berkondisi baik kembali ke stok.
+4. Buka Riwayat untuk melihat hasil transaksi. Keterlambatan dan kondisi pengembalian selain Baik muncul di Pelanggaran untuk ditinjau admin.
 
-**Catatan:** sama seperti kode Kotlin sumber, pengajuan pengembalian belum menandakan bahwa buku sudah diterima petugas. Pada tahap ini peminjaman masih berada di daftar Pinjaman dan stok belum ditambahkan kembali. Penyelesaian pengembalian oleh petugas belum menjadi bagian dari alur pada kode sumber.
-
-## Catatan penyimpanan
-
-Data profil disimpan secara lokal menggunakan `shared_preferences`. Data buku, peminjaman, dan riwayat masih berada di memori aplikasi; belum terhubung ke backend atau database online. Data peminjaman dan riwayat akan kembali kosong ketika aplikasi dimulai ulang.
+Data utama tersimpan di `buku`, `pengguna`, `peminjaman`, `pinjamanAktif`, dan `pelanggaran`. Favorit tersimpan di subkoleksi `pengguna/{uid}/favorit`. Aturan akses ada di `firestore.rules`. Saat verifikasi pelanggaran, admin mengisi nominal dalam rupiah (0 jika tanpa denda). Dashboard menjumlahkan denda per bulan berdasarkan tanggal verifikasi.

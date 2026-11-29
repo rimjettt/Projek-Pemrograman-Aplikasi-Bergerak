@@ -17,6 +17,10 @@ class BookCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bytes = book.coverBytes;
+    const placeholder = Center(
+      child: Icon(Icons.menu_book, color: navy, size: 35),
+    );
     return Container(
       width: width,
       height: height,
@@ -25,23 +29,28 @@ class BookCover extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Image.network(
-        book.coverUrl,
-        fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => const Center(
-          child: Icon(Icons.menu_book, color: navy, size: 35),
-        ),
-        loadingBuilder: (context, child, progress) {
-          if (progress == null) return child;
-          return const Center(
-            child: SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          );
-        },
-      ),
+      child: bytes != null
+          ? Image.memory(bytes,
+              fit: BoxFit.contain, errorBuilder: (_, __, ___) => placeholder)
+          : book.coverUrl.isEmpty
+              ? placeholder
+              : Image.network(
+                  book.coverUrl,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Center(
+                    child: Icon(Icons.menu_book, color: navy, size: 35),
+                  ),
+                  loadingBuilder: (context, child, progress) {
+                    if (progress == null) return child;
+                    return const Center(
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    );
+                  },
+                ),
     );
   }
 }

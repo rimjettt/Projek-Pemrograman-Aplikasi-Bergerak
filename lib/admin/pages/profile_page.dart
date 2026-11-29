@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../service_backend/auth_service.dart';
@@ -20,9 +22,14 @@ class _ProfilePageState extends State<ProfilePage> {
   late final TextEditingController _roleController;
 
   bool _editing = false;
-  String _name = 'Nadia Prameswari';
-  String _adminId = 'ADM-001';
-  String _email = 'nadia@pustakaku.id';
+  String _name = '';
+  String _adminId = '';
+  String _email = '';
+  bool _saving = false;
+  late final _profileLoad = _loadProfile();
+  late final _profile = FirebaseFirestore.instance
+      .collection('pengguna')
+      .doc(FirebaseAuth.instance.currentUser!.uid);
   String _role = 'Administrator Perpustakaan';
 
   @override
@@ -43,6 +50,16 @@ class _ProfilePageState extends State<ProfilePage> {
     super.dispose();
   }
 
+  Future<void> _loadProfile() async {
+    final data = (await _profile.get()).data();
+    if (data == null) throw StateError('Profil admin tidak ditemukan.');
+    if (!mounted) return;
+    _name = data['nama'] as String? ?? '';
+    _adminId = data['adminId'] as String? ?? '';
+    _email = FirebaseAuth.instance.currentUser?.email ?? '';
+    _role = data['jabatan'] as String? ?? 'Administrator Perpustakaan';
+  }
+
   void _startEditing() {
     _nameController.text = _name;
     _idController.text = _adminId;
@@ -51,14 +68,15 @@ class _ProfilePageState extends State<ProfilePage> {
     setState(() => _editing = true);
   }
 
-  void _saveProfile() {
+  Future<void> _saveProfile() async {
+    if (_saving) return;
     final name = _nameController.text.trim();
     final adminId = _idController.text.trim();
     final email = _emailController.text.trim();
     final role = _roleController.text.trim();
 
     String? error;
-    if (name.isEmpty || adminId.isEmpty || role.isEmpty) {
+    if (name.isEmpty || role.isEmpty) {
       error = 'Semua informasi profil wajib diisi.';
     } else if (!email.contains('@') || !email.contains('.')) {
       error = 'Masukkan alamat email yang valid.';
@@ -70,13 +88,26 @@ class _ProfilePageState extends State<ProfilePage> {
       return;
     }
 
-    setState(() {
-      _name = name;
-      _adminId = adminId;
-      _email = email;
-      _role = role;
-      _editing = false;
-    });
+    setState(() => _saving = true);
+    try {
+      await _profile
+          .update({'nama': name, 'adminId': adminId, 'jabatan': role});
+      if (!mounted) return;
+      setState(() {
+        _name = name;
+        _adminId = adminId;
+        _role = role;
+        _editing = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Profil gagal disimpan.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   void _cancelEditing() {
@@ -121,6 +152,21 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   Widget build(BuildContext context) {
+    return FutureBuilder<void>(
+      future: _profileLoad,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(child: Text('Profil admin gagal dimuat.'));
+        }
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        return _buildContent();
+      },
+    );
+  }
+
+  Widget _buildContent() {
     return SingleChildScrollView(
       child: AdminPageFrame(
         maxWidth: 920,
@@ -275,7 +321,7 @@ class _ProfilePageState extends State<ProfilePage> {
     );
     final identity = Column(
       crossAxisAlignment:
-      wideLayout ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+          wideLayout ? CrossAxisAlignment.start : CrossAxisAlignment.center,
       children: [
         Text(
           _name,
@@ -314,24 +360,24 @@ class _ProfilePageState extends State<ProfilePage> {
         mainAxisAlignment: MainAxisAlignment.end,
         children: _editing
             ? [
-          OutlinedButton(
-            onPressed: _cancelEditing,
-            child: const Text('Batal'),
-          ),
-          const SizedBox(width: 10),
-          FilledButton.icon(
-            onPressed: _saveProfile,
-            icon: const Icon(Icons.save),
-            label: const Text('Simpan Perubahan'),
-          ),
-        ]
+                OutlinedButton(
+                  onPressed: _cancelEditing,
+                  child: const Text('Batal'),
+                ),
+                const SizedBox(width: 10),
+                FilledButton.icon(
+                  onPressed: _saving ? null : _saveProfile,
+                  icon: const Icon(Icons.save),
+                  label: const Text('Simpan Perubahan'),
+                ),
+              ]
             : [
-          FilledButton.icon(
-            onPressed: _startEditing,
-            icon: const Icon(Icons.edit),
-            label: const Text('Edit Profil'),
-          ),
-        ],
+                FilledButton.icon(
+                  onPressed: _startEditing,
+                  icon: const Icon(Icons.edit),
+                  label: const Text('Edit Profil'),
+                ),
+              ],
       );
     }
 
@@ -339,39 +385,39 @@ class _ProfilePageState extends State<ProfilePage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: _editing
           ? [
-        FilledButton.icon(
-          onPressed: _saveProfile,
-          icon: const Icon(Icons.save),
-          label: const Text('Simpan Perubahan'),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton(
-          onPressed: _cancelEditing,
-          child: const Text('Batal'),
-        ),
-      ]
+              FilledButton.icon(
+                onPressed: _saving ? null : _saveProfile,
+                icon: const Icon(Icons.save),
+                label: const Text('Simpan Perubahan'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: _cancelEditing,
+                child: const Text('Batal'),
+              ),
+            ]
           : [
-        FilledButton.icon(
-          onPressed: _startEditing,
-          icon: const Icon(Icons.edit),
-          label: const Text('Edit Profil'),
-        ),
-      ],
+              FilledButton.icon(
+                onPressed: _startEditing,
+                icon: const Icon(Icons.edit),
+                label: const Text('Edit Profil'),
+              ),
+            ],
     );
   }
 
   Widget _buildProfileField(
-      String label,
-      TextEditingController controller, {
-        TextInputType? type,
-        String? hintText,
-      }) {
+    String label,
+    TextEditingController controller, {
+    TextInputType? type,
+    String? hintText,
+  }) {
     return LabeledTextFormField(
       label: label,
       controller: controller,
       hintText: hintText,
       keyboardType: type,
-      readOnly: !_editing,
+      readOnly: !_editing || controller == _emailController,
     );
   }
 }

@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/app_colors.dart';
@@ -27,10 +31,11 @@ class CatalogPage extends StatefulWidget {
 class _CatalogPageState extends State<CatalogPage> {
   static const double _maxContentWidth = 1240;
 
-  static const List<String> _categories = [
+  static const List<String> _baseCategories = [
     'Untuk Anda',
     'Semua buku',
     'Tersedia',
+    'Favorit',
     'Teknologi & Pemrograman',
     'UI/UX Design',
     'Algoritma',
@@ -39,9 +44,38 @@ class _CatalogPageState extends State<CatalogPage> {
     'Rantai Pasok',
   ];
 
+  List<String> get _categories => {
+        ..._baseCategories,
+        ...widget.books.map((book) => book.category),
+      }.toList();
+
   String selectedCategory = 'Untuk Anda';
-  final Map<int, int> _likes = {};
-  final Set<int> _likedByCurrentUser = {};
+  late final _favorites = FirebaseFirestore.instance
+      .collection('pengguna')
+      .doc(FirebaseAuth.instance.currentUser!.uid)
+      .collection('favorit');
+  late final StreamSubscription<QuerySnapshot<Map<String, dynamic>>>
+      _favoritesSubscription;
+  Set<String> _likedByCurrentUser = {};
+  final Set<String> _savingFavorites = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _favoritesSubscription = _favorites.snapshots().listen((snapshot) {
+      if (!mounted) return;
+      setState(() =>
+          _likedByCurrentUser = snapshot.docs.map((doc) => doc.id).toSet());
+    }, onError: (Object error) {
+      if (mounted) _showFavoriteError();
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_favoritesSubscription.cancel());
+    super.dispose();
+  }
 
   bool _isUiUx(Book book) {
     final value = '${book.category} ${book.title}'.toLowerCase();
@@ -54,12 +88,14 @@ class _CatalogPageState extends State<CatalogPage> {
 
   bool _matchesCategory(Book book, String category) {
     final value =
-    '${book.category} ${book.title} ${book.description}'.toLowerCase();
+        '${book.category} ${book.title} ${book.description}'.toLowerCase();
 
     switch (category) {
       case 'Untuk Anda':
       case 'Semua buku':
         return true;
+      case 'Favorit':
+        return _likedByCurrentUser.contains(book.id);
       case 'Tersedia':
         return book.stock > 0;
       case 'Teknologi & Pemrograman':
@@ -105,7 +141,8 @@ class _CatalogPageState extends State<CatalogPage> {
   List<Book> get _recommendedBooks {
     final matches = List<Book>.from(_searchMatchedBooks);
     matches.sort(
-          (a, b) => (_likes[b.id] ?? 0).compareTo(_likes[a.id] ?? 0),
+      (a, b) => (_likedByCurrentUser.contains(b.id) ? 1 : 0)
+          .compareTo(_likedByCurrentUser.contains(a.id) ? 1 : 0),
     );
     return matches;
   }
@@ -114,17 +151,26 @@ class _CatalogPageState extends State<CatalogPage> {
     setState(() => selectedCategory = category);
   }
 
-  void _toggleLike(Book book) {
-    setState(() {
+  Future<void> _toggleLike(Book book) async {
+    if (!_savingFavorites.add(book.id)) return;
+    final reference = _favorites.doc(book.id);
+    try {
       if (_likedByCurrentUser.contains(book.id)) {
-        _likedByCurrentUser.remove(book.id);
-        _likes[book.id] =
-            ((_likes[book.id] ?? 0) - 1).clamp(0, 999999).toInt();
+        await reference.delete();
       } else {
-        _likedByCurrentUser.add(book.id);
-        _likes[book.id] = (_likes[book.id] ?? 0) + 1;
+        await reference.set({'createdAt': FieldValue.serverTimestamp()});
       }
-    });
+    } catch (_) {
+      if (mounted) _showFavoriteError();
+    } finally {
+      _savingFavorites.remove(book.id);
+    }
+  }
+
+  void _showFavoriteError() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Favorit gagal diperbarui.')),
+    );
   }
 
   @override
@@ -165,10 +211,10 @@ class _CatalogPageState extends State<CatalogPage> {
                 ),
                 child: discover
                     ? _buildShelf(
-                  title: 'Rekomendasi untuk Anda',
-                  books: _recommendedBooks,
-                  onSeeAll: () => _selectCategory('Semua buku'),
-                )
+                        title: 'Rekomendasi untuk Anda',
+                        books: _recommendedBooks,
+                        onSeeAll: () => _selectCategory('Semua buku'),
+                      )
                     : _buildResults(results, hasSearch),
               ),
             ),
@@ -190,13 +236,13 @@ class _CatalogPageState extends State<CatalogPage> {
         suffixIcon: widget.query.isEmpty
             ? null
             : IconButton(
-          tooltip: 'Hapus pencarian',
-          icon: const Icon(Icons.close),
-          onPressed: () {
-            widget.searchController.clear();
-            widget.onSearchChanged('');
-          },
-        ),
+                tooltip: 'Hapus pencarian',
+                icon: const Icon(Icons.close),
+                onPressed: () {
+                  widget.searchController.clear();
+                  widget.onSearchChanged('');
+                },
+              ),
         filled: true,
         fillColor: Colors.white,
         contentPadding: const EdgeInsets.symmetric(vertical: 10),
@@ -218,13 +264,14 @@ class _CatalogPageState extends State<CatalogPage> {
   }
 
   Widget _buildCategoryTabs() {
+    final categories = _categories;
     return ListView.separated(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       scrollDirection: Axis.horizontal,
-      itemCount: _categories.length,
+      itemCount: categories.length,
       separatorBuilder: (_, __) => const SizedBox(width: 8),
       itemBuilder: (context, index) {
-        final category = _categories[index];
+        final category = categories[index];
         final selected = category == selectedCategory;
 
         return ChoiceChip(
@@ -240,9 +287,7 @@ class _CatalogPageState extends State<CatalogPage> {
           backgroundColor: Colors.white,
           selectedColor: const Color(0xFFDDEBDD),
           side: BorderSide(
-            color: selected
-                ? const Color(0xFFDDEBDD)
-                : Colors.grey.shade300,
+            color: selected ? const Color(0xFFDDEBDD) : Colors.grey.shade300,
           ),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         );
@@ -255,13 +300,13 @@ class _CatalogPageState extends State<CatalogPage> {
     required List<Book> books,
     required VoidCallback onSeeAll,
   }) {
-    if (books.isEmpty) return const SizedBox.shrink();
+    if (books.isEmpty) return const Text('Belum ada buku di katalog.');
 
     return LayoutBuilder(
       builder: (context, constraints) {
         // Kartu rekomendasi dibatasi agar tidak membesar berlebihan di laptop.
         final tileWidth =
-        (constraints.maxWidth * 0.23).clamp(150.0, 190.0).toDouble();
+            (constraints.maxWidth * 0.23).clamp(150.0, 190.0).toDouble();
         final tileHeight = tileWidth * 1.34 + 112;
 
         return Column(
@@ -304,7 +349,6 @@ class _CatalogPageState extends State<CatalogPage> {
                     book: book,
                     width: tileWidth,
                     liked: _likedByCurrentUser.contains(book.id),
-                    likeCount: _likes[book.id] ?? 0,
                     onLike: () => _toggleLike(book),
                     onTap: () => widget.onSelectBook(book),
                   );
@@ -321,8 +365,8 @@ class _CatalogPageState extends State<CatalogPage> {
     final heading = hasSearch
         ? 'Hasil pencarian'
         : selectedCategory == 'Semua buku'
-        ? 'Semua koleksi'
-        : selectedCategory;
+            ? 'Semua koleksi'
+            : selectedCategory;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -378,11 +422,11 @@ class _CatalogPageState extends State<CatalogPage> {
             builder: (context, constraints) {
               // Lebar kartu dijaga tetap proporsional pada setiap ukuran layar.
               final crossAxisCount =
-              (constraints.maxWidth / 190).floor().clamp(2, 5).toInt();
+                  (constraints.maxWidth / 190).floor().clamp(2, 5).toInt();
               const spacing = 16.0;
-              final tileWidth = (constraints.maxWidth -
-                  (spacing * (crossAxisCount - 1))) /
-                  crossAxisCount;
+              final tileWidth =
+                  (constraints.maxWidth - (spacing * (crossAxisCount - 1))) /
+                      crossAxisCount;
 
               return Wrap(
                 spacing: spacing,
@@ -394,7 +438,6 @@ class _CatalogPageState extends State<CatalogPage> {
                       book: book,
                       width: tileWidth,
                       liked: _likedByCurrentUser.contains(book.id),
-                      likeCount: _likes[book.id] ?? 0,
                       onLike: () => _toggleLike(book),
                       onTap: () => widget.onSelectBook(book),
                     ),
@@ -412,7 +455,7 @@ class _BookShelfTile extends StatelessWidget {
   final Book book;
   final double width;
   final bool liked;
-  final int likeCount;
+
   final VoidCallback onLike;
   final VoidCallback onTap;
 
@@ -420,7 +463,6 @@ class _BookShelfTile extends StatelessWidget {
     required this.book,
     required this.width,
     required this.liked,
-    required this.likeCount,
     required this.onLike,
     required this.onTap,
   });
@@ -520,21 +562,6 @@ class _BookShelfTile extends StatelessWidget {
                     fontSize: detailFontSize,
                     fontWeight: FontWeight.w600,
                   ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Icon(
-                Icons.favorite,
-                size: 12,
-                color: liked ? Colors.redAccent : Colors.grey.shade500,
-              ),
-              const SizedBox(width: 2),
-              Text(
-                '$likeCount',
-                style: TextStyle(
-                  fontSize: detailFontSize,
-                  color: Colors.grey.shade700,
-                  fontWeight: FontWeight.w600,
                 ),
               ),
             ],

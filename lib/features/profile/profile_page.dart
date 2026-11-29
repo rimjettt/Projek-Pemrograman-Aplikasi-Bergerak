@@ -6,7 +6,7 @@ import '../../models/student_profile.dart';
 
 class ProfilePage extends StatefulWidget {
   final StudentProfile profile;
-  final ValueChanged<StudentProfile> onSave;
+  final Future<void> Function(StudentProfile) onSave;
   final VoidCallback onLogout;
 
   const ProfilePage({
@@ -22,6 +22,7 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   bool editing = false;
+  bool saving = false;
   late final TextEditingController nameController;
   late final TextEditingController nimController;
   late final TextEditingController emailController;
@@ -56,7 +57,8 @@ class _ProfilePageState extends State<ProfilePage> {
     super.dispose();
   }
 
-  void _saveProfile() {
+  Future<void> _saveProfile() async {
+    if (saving) return;
     final name = nameController.text.trim();
     final nim = nimController.text.trim();
     final email = emailController.text.trim();
@@ -69,11 +71,26 @@ class _ProfilePageState extends State<ProfilePage> {
       error = 'Masukkan alamat email yang valid.';
     }
     if (error != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
       return;
     }
-    widget.onSave(StudentProfile(name: name, nim: nim, email: email));
-    setState(() => editing = false);
+    setState(() => saving = true);
+    try {
+      await widget.onSave(StudentProfile(name: name, nim: nim, email: email));
+      if (!mounted) return;
+      setState(() => editing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profil berhasil diperbarui.')),
+      );
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Profil gagal diperbarui.')),
+        );
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
   }
 
   Future<void> _confirmLogout() async {
@@ -158,7 +175,8 @@ class _ProfilePageState extends State<ProfilePage> {
                             const SizedBox(height: 4),
                             const Text(
                               'Akun mahasiswa',
-                              style: TextStyle(color: Colors.grey, fontSize: 15),
+                              style:
+                                  TextStyle(color: Colors.grey, fontSize: 15),
                             ),
                           ],
                         ),
@@ -174,7 +192,9 @@ class _ProfilePageState extends State<ProfilePage> {
                         'NIM',
                         nimController,
                         keyboardType: TextInputType.number,
-                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly
+                        ],
                       ),
                       const SizedBox(height: 14),
                       _profileField(
@@ -196,11 +216,14 @@ class _ProfilePageState extends State<ProfilePage> {
                         onPressed: editing
                             ? _saveProfile
                             : () => setState(() {
-                          _restoreFields();
-                          editing = true;
-                        }),
-                        icon: Icon(editing ? Icons.save_outlined : Icons.edit_outlined),
-                        label: Text(editing ? 'Simpan Perubahan' : 'Edit Profil'),
+                                  _restoreFields();
+                                  editing = true;
+                                }),
+                        icon: Icon(editing
+                            ? Icons.save_outlined
+                            : Icons.edit_outlined),
+                        label:
+                            Text(editing ? 'Simpan Perubahan' : 'Edit Profil'),
                         style: FilledButton.styleFrom(
                           backgroundColor: navy,
                           foregroundColor: Colors.white,
@@ -288,18 +311,18 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget _profileField(
-      String label,
-      TextEditingController controller, {
-        TextInputType? keyboardType,
-        List<TextInputFormatter>? inputFormatters,
-      }) {
+    String label,
+    TextEditingController controller, {
+    TextInputType? keyboardType,
+    List<TextInputFormatter>? inputFormatters,
+  }) {
     return IgnorePointer(
       // Dalam mode normal, kotak tetap terlihat seperti TextField,
       // tetapi tidak merespons ketukan atau memunculkan keyboard.
       ignoring: !editing,
       child: TextField(
         controller: controller,
-        readOnly: !editing,
+        readOnly: !editing || controller == emailController,
         showCursor: editing,
         enableInteractiveSelection: editing,
         keyboardType: keyboardType,

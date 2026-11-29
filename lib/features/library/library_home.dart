@@ -1,10 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/app_colors.dart';
-import '../../core/date_formatter.dart';
-import '../../data/book_data.dart';
+import '../../data/loan_repository.dart';
+import '../../data/book_repository.dart';
 import '../../models/book.dart';
 import '../../models/loan.dart';
+import '../../widgets/loan_evidence_photo.dart';
 import '../../models/loan_history.dart';
 import '../../models/student_profile.dart';
 import '../catalog/book_detail_page.dart';
@@ -16,7 +21,7 @@ import '../profile/profile_page.dart';
 
 class LibraryHome extends StatefulWidget {
   final StudentProfile profile;
-  final ValueChanged<StudentProfile> onSaveProfile;
+  final Future<void> Function(StudentProfile) onSaveProfile;
   final VoidCallback onLogout;
 
   const LibraryHome({
@@ -31,10 +36,18 @@ class LibraryHome extends StatefulWidget {
 }
 
 class _LibraryHomeState extends State<LibraryHome> {
+  late StudentProfile _profile = widget.profile;
   int selectedTab = 0;
   String catalogQuery = '';
   String homeQuery = '';
-  late List<Book> books;
+  List<Book> books = [];
+  final _loanRepository = LoanRepository();
+  late final StreamSubscription<List<LoanRecord>> _loanSubscription;
+  bool _loanFailed = false;
+  bool _loanLoading = true;
+  late final StreamSubscription<List<Book>> _catalogSubscription;
+  bool _catalogLoading = true;
+  bool _catalogFailed = false;
   final List<Loan> loans = [];
   final List<LoanHistory> histories = [];
   Book? selectedBook;
@@ -48,39 +61,46 @@ class _LibraryHomeState extends State<LibraryHome> {
     homeSearchController = TextEditingController();
     catalogSearchController = TextEditingController();
 
-    // Salin data awal supaya perubahan stok tidak mengubah data sumber.
-    books = initialBooks
-        .map(
-          (book) => Book(
-        id: book.id,
-        title: book.title,
-        author: book.author,
-        category: book.category,
-        stock: book.stock,
-        coverUrl: book.coverUrl,
-        isbn: book.isbn,
-        year: book.year,
-        publisher: book.publisher,
-        description: book.description,
-      ),
-    )
-        .toList();
+    _loanSubscription = _loanRepository
+        .watch(uid: FirebaseAuth.instance.currentUser!.uid)
+        .listen(_updateLoans, onError: (Object error) {
+      if (!mounted) return;
+      setState(() {
+        _loanLoading = false;
+        _loanFailed = true;
+      });
+    });
+    _catalogSubscription = BookRepository().watchBooks().listen(
+      (catalog) {
+        if (!mounted) return;
+        setState(() {
+          books = catalog;
+          final selectedId = selectedBook?.id;
+          selectedBook = null;
+          for (final book in books) {
+            if (book.id == selectedId) selectedBook = book;
+          }
+          _catalogLoading = false;
+          _catalogFailed = false;
+        });
+      },
+      onError: (Object error) {
+        if (!mounted) return;
+        setState(() {
+          _catalogLoading = false;
+          _catalogFailed = true;
+        });
+      },
+    );
   }
 
   @override
   void dispose() {
+    unawaited(_catalogSubscription.cancel());
+    unawaited(_loanSubscription.cancel());
     homeSearchController.dispose();
     catalogSearchController.dispose();
     super.dispose();
-  }
-
-  List<Book> _filterBooks(String query) {
-    final keyword = query.toLowerCase();
-    return books.where((book) {
-      return book.title.toLowerCase().contains(keyword) ||
-          book.author.toLowerCase().contains(keyword) ||
-          book.category.toLowerCase().contains(keyword);
-    }).toList();
   }
 
   void _showNotice(String message) {
@@ -99,62 +119,100 @@ class _LibraryHomeState extends State<LibraryHome> {
     );
   }
 
-  String _dateLabel(DateTime date) => '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
-
   DateTime? _parseDate(String value) {
     final parts = value.split('/');
     if (parts.length != 3) return null;
-    return DateTime(int.tryParse(parts[2]) ?? 0, int.tryParse(parts[1]) ?? 0, int.tryParse(parts[0]) ?? 0);
+    return DateTime(int.tryParse(parts[2]) ?? 0, int.tryParse(parts[1]) ?? 0,
+        int.tryParse(parts[0]) ?? 0);
   }
 
-  void _submitBorrow(Book book, DateTime borrowDate) {
-    final alreadyApplied = loans.any((loan) => loan.book.id == book.id);
-
-    if (alreadyApplied) {
-      _showNotice('Buku ini sudah diajukan.');
-      return;
-    }
-
-    if (book.stock < 1) {
-      _showNotice('Stok buku sedang habis.');
-      return;
-    }
-
+  void _updateLoans(List<LoanRecord> records) {
+    if (!mounted) return;
     setState(() {
-      loans.add(Loan(book, borrowerName: widget.profile.name, initialCondition: 'Baik', borrowDate: _dateLabel(borrowDate), dueDate: _dateLabel(borrowDate.add(const Duration(days: 7)))));
-      book.stock--;
-      histories.insert(
-        0,
-        LoanHistory(
+      _loanLoading = false;
+      _loanFailed = false;
+      loans.clear();
+      histories.clear();
+      for (final record in records) {
+        final book = Book(
+          id: record.bookId,
+          title: record.title,
+          author: '',
+          category: '',
+          stock: 0,
+          coverUrl: '',
+          isbn: '',
+          year: '',
+          publisher: '',
+          description: '',
+        );
+        final due = record.dueDate;
+        final fineReason = record.violationAt(DateTime.now());
+        if (record.active) {
+          loans.add(Loan(
+            book,
+            id: record.id,
+            status: record.status.label,
+            borrowDate: loanDate(record.requestedDate),
+            dueDate:
+                due == null ? 'Ditetapkan setelah disetujui' : loanDate(due),
+            borrowerName: record.borrower,
+            initialCondition: record.initialCondition,
+            initialPhoto: record.initialPhoto?.bytes,
+            returnStatus:
+                record.returnedAt == null ? null : record.status.label,
+          ));
+        }
+        histories.add(LoanHistory(
+          fineLoanId: record.returnedAt == null ? record.id : null,
+          fineReason: fineReason,
           book: book,
-          activity: 'Peminjaman Buku',
-          status: 'Menunggu persetujuan',
-          date: formatCurrentDate(),
-        ),
-      );
-      selectedBook = null;
-      selectedTab = 2;
+          activity: record.status == LoanStatus.cancelled
+              ? 'Pembatalan Peminjaman'
+              : 'Peminjaman Buku',
+          status: record.returnedAt == null
+              ? record.status.label
+              : LoanStatus.approved.label,
+          date: loanDate(record.requestedDate),
+        ));
+        if (record.returnedAt != null) {
+          histories.insert(
+              histories.length - 1,
+              LoanHistory(
+                fineLoanId: record.id,
+                fineReason: fineReason,
+                book: book,
+                activity: 'Pengembalian Buku',
+                status: record.status.label,
+                date: loanDate(record.returnedAt!),
+                condition: record.returnCondition,
+                notes: record.returnNotes,
+                photoPath:
+                    record.returnPhoto == null ? null : 'Bukti pengembalian',
+              ));
+        }
+      }
     });
-    _showNotice(
-      'Pengajuan peminjaman disimpan. Menunggu persetujuan petugas.',
-    );
   }
 
-  void _cancelLoan(Loan loan) {
-    setState(() {
-      loans.removeWhere((item) => item.book.id == loan.book.id);
-      loan.book.stock++;
-      histories.insert(
-        0,
-        LoanHistory(
-          book: loan.book,
-          activity: 'Pembatalan Peminjaman',
-          status: 'Dibatalkan',
-          date: formatCurrentDate(),
-        ),
-      );
-    });
-    _showNotice('Pengajuan peminjaman dibatalkan.');
+  Future<void> _submitBorrow(Book book, DateTime borrowDate) async {
+    try {
+      await _loanRepository.request(book, _profile.name, borrowDate);
+      if (!mounted) return;
+      _changeTab(2);
+      _showNotice('Pengajuan disimpan. Menunggu persetujuan petugas.');
+    } catch (error) {
+      if (mounted) _showNotice(loanError(error));
+    }
+  }
+
+  Future<void> _cancelLoan(Loan loan) async {
+    try {
+      await _loanRepository.change(loan.id, LoanStatus.cancelled);
+      if (mounted) _showNotice('Pengajuan peminjaman dibatalkan.');
+    } catch (error) {
+      if (mounted) _showNotice(loanError(error));
+    }
   }
 
   Future<void> _requestReturn(Loan loan) async {
@@ -163,13 +221,15 @@ class _LibraryHomeState extends State<LibraryHome> {
     final notesController = TextEditingController();
     String? condition;
     bool returnFormVisible = false;
-    String photoPath = '';
+    XFile? photo;
     final picker = ImagePicker();
-    final submission = await showDialog<Map<String, String>?>(
+    final submission =
+        await showDialog<({String condition, String notes, XFile photo})>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Form Pengajuan Peminjaman & Pengembalian', style: TextStyle(fontWeight: FontWeight.bold)),
+          title: const Text('Form Pengajuan Peminjaman & Pengembalian',
+              style: TextStyle(fontWeight: FontWeight.bold)),
           content: SizedBox(
             width: 440,
             child: SingleChildScrollView(
@@ -177,77 +237,111 @@ class _LibraryHomeState extends State<LibraryHome> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _formReadOnly('Nama peminjam', loan.borrowerName.isEmpty ? widget.profile.name : loan.borrowerName),
+                  _formReadOnly(
+                      'Nama peminjam',
+                      loan.borrowerName.isEmpty
+                          ? _profile.name
+                          : loan.borrowerName),
                   _formReadOnly('Nama buku', loan.book.title),
-                  _formReadOnly('Tanggal peminjaman', '${loan.borrowDate} - ${loan.dueDate}'),
-                  _formReadOnly('Kondisi buku saat dipinjam', loan.initialCondition),
-                  const Text('Foto kondisi awal buku', style: TextStyle(fontWeight: FontWeight.w600)),
-                  Container(
-                    margin: const EdgeInsets.only(top: 6, bottom: 14),
-                    padding: const EdgeInsets.all(14),
-                    width: double.infinity,
-                    decoration: BoxDecoration(color: pale, borderRadius: BorderRadius.circular(12)),
-                    child: const Column(children: [Icon(Icons.image_outlined, color: navy, size: 30),
-                      SizedBox(height: 5), Text('Foto kondisi awal disediakan.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12))]),
-                  ),
+                  _formReadOnly('Tanggal peminjaman',
+                      '${loan.borrowDate} - ${loan.dueDate}'),
+                  _formReadOnly(
+                      'Kondisi buku saat dipinjam', loan.initialCondition),
+                  const Text('Foto kondisi awal buku',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  LoanEvidencePhoto(bytes: loan.initialPhoto),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
-                      const Text('Form pengembalian', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                      const Text('Form pengembalian',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 16)),
                       const Spacer(),
                       IconButton(
                         iconSize: 30,
-                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                        tooltip: returnFormVisible ? 'Sembunyikan form pengembalian' : 'Tampilkan form pengembalian',
+                        constraints:
+                            const BoxConstraints(minWidth: 48, minHeight: 48),
+                        tooltip: returnFormVisible
+                            ? 'Sembunyikan form pengembalian'
+                            : 'Tampilkan form pengembalian',
                         onPressed: () {
                           setDialogState(() {
                             returnFormVisible = !returnFormVisible;
                           });
                         },
-                        icon: Icon(returnFormVisible ? Icons.remove_circle : Icons.add_circle, color: navy, size: 30),
+                        icon: Icon(
+                            returnFormVisible
+                                ? Icons.remove_circle
+                                : Icons.add_circle,
+                            color: navy,
+                            size: 30),
                       ),
                     ],
                   ),
                   if (returnFormVisible) ...[
                     const SizedBox(height: 4),
-                    const Text('Kondisi buku saat dikembalikan', style: TextStyle(fontWeight: FontWeight.bold)),
-                    ...['Baik', 'Rusak ringan', 'Rusak berat', 'Hilang'].map((item) => RadioListTile<String>(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(item),
-                      value: item,
-                      groupValue: condition,
-                      onChanged: (value) => setDialogState(() => condition = value),
-                    )),
+                    const Text('Kondisi buku saat dikembalikan',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    ...['Baik', 'Rusak ringan', 'Rusak berat', 'Hilang']
+                        .map((item) => RadioListTile<String>(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(item),
+                              value: item,
+                              groupValue: condition,
+                              onChanged: (value) =>
+                                  setDialogState(() => condition = value),
+                            )),
                     const SizedBox(height: 8),
                     TextField(
                       controller: notesController,
                       maxLines: 3,
-                      decoration: const InputDecoration(labelText: 'Keterangan tambahan', hintText: 'Jelaskan kondisi buku atau hal yang ingin disampaikan...'),
+                      maxLength: 1000,
+                      decoration: const InputDecoration(
+                          labelText: 'Keterangan tambahan',
+                          hintText:
+                              'Jelaskan kondisi buku atau hal yang ingin disampaikan...'),
                     ),
                     const SizedBox(height: 12),
-                    const Text('Upload foto buku (kondisi saat akan dikembalikan)', style: TextStyle(fontWeight: FontWeight.w600)),
+                    const Text(
+                        'Upload foto buku (kondisi saat akan dikembalikan)',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
                     const SizedBox(height: 6),
                     OutlinedButton.icon(
                       onPressed: () async {
-                        final image = await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
-                        if (image != null) setDialogState(() => photoPath = image.path);
+                        final image = await picker.pickImage(
+                            source: ImageSource.gallery,
+                            imageQuality: 75,
+                            maxWidth: 900);
+                        if (image != null && context.mounted)
+                          setDialogState(() => photo = image);
                       },
                       icon: const Icon(Icons.add_a_photo_outlined),
-                      label: Text(photoPath.isEmpty ? 'Tambah Foto' : 'Ganti Foto'),
+                      label: Text(photo == null ? 'Tambah Foto' : 'Ganti Foto'),
                     ),
-                    if (photoPath.isNotEmpty) Text('Foto dipilih: ${photoPath.split('/').last}', style: const TextStyle(fontSize: 12)),
+                    if (photo != null)
+                      Text('Foto dipilih: ${photo!.name}',
+                          style: const TextStyle(fontSize: 12)),
                   ] else
-                    const Text('Tekan tanda + untuk membuka form pengembalian.', style: TextStyle(color: Colors.grey, fontSize: 12)),
+                    const Text('Tekan tanda + untuk membuka form pengembalian.',
+                        style: TextStyle(color: Colors.grey, fontSize: 12)),
                 ],
               ),
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Batal')),
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Batal')),
             if (returnFormVisible)
               FilledButton(
-                onPressed: condition != null && photoPath.isNotEmpty
-                    ? () => Navigator.pop(dialogContext, {'condition': condition!, 'notes': notesController.text.trim(), 'photo': photoPath})
+                onPressed: condition != null && photo != null
+                    ? () => Navigator.pop(dialogContext, (
+                          condition: condition!,
+                          notes: notesController.text.trim(),
+                          photo: photo!
+                        ))
                     : null,
                 child: const Text('Kirim Pengajuan Pengembalian'),
               ),
@@ -258,29 +352,23 @@ class _LibraryHomeState extends State<LibraryHome> {
     notesController.dispose();
     if (submission == null) return;
 
-    final loanIndex = loans.indexWhere((item) => item.book.id == loan.book.id);
-    if (loanIndex == -1) return;
-    final updatedLoan = loan.copyWith(
-      returnStatus: 'Menunggu persetujuan admin',
-      returnCondition: submission['condition'],
-      returnNotes: submission['notes'] ?? '',
-      returnPhotoPath: submission['photo'] ?? '',
-    );
-    setState(() {
-      loans[loanIndex] = updatedLoan;
-      histories.insert(0, LoanHistory(
-        book: loan.book,
-        activity: 'Pengajuan Pengembalian',
-        status: 'Menunggu persetujuan admin',
-        date: formatCurrentDate(),
-        condition: submission['condition'],
-        notes: submission['notes'],
-        photoPath: submission['photo'],
-      ));
-    });
-    _showNotice('Pengajuan pengembalian berhasil dikirim dan menunggu konfirmasi admin.');
+    try {
+      final bytes = await submission.photo.readAsBytes();
+      if (bytes.isEmpty || bytes.length > maxLoanPhotoBytes) {
+        throw StateError('Pilih foto dengan ukuran maksimal 500 KB.');
+      }
+      await _loanRepository.change(
+        loan.id,
+        LoanStatus.returning,
+        condition: submission.condition,
+        notes: submission.notes,
+        photo: Blob(bytes),
+      );
+      if (mounted) _showNotice('Pengembalian menunggu pemeriksaan petugas.');
+    } catch (error) {
+      if (mounted) _showNotice(loanError(error));
+    }
   }
-
 
   void _showReminders() {
     final today = DateTime.now();
@@ -292,20 +380,29 @@ class _LibraryHomeState extends State<LibraryHome> {
       final todayDay = DateTime(today.year, today.month, today.day);
       final days = dueDay.difference(todayDay).inDays;
       final title = loan.book.title;
-      if (days == 2) reminders.add('H-2: $title harus dikembalikan pada ${loan.dueDate}.');
-      if (days == 1) reminders.add('H-1: Besok batas pengembalian $title (${loan.dueDate}).');
+      if (days == 2)
+        reminders.add('H-2: $title harus dikembalikan pada ${loan.dueDate}.');
+      if (days == 1)
+        reminders
+            .add('H-1: Besok batas pengembalian $title (${loan.dueDate}).');
       if (days == 0) reminders.add('Hari ini jatuh tempo pengembalian $title.');
     }
-    _showNotice(reminders.isEmpty ? 'Belum ada pengingat pengembalian.' : reminders.join('\\n\\n'));
+    _showNotice(reminders.isEmpty
+        ? 'Belum ada pengingat pengembalian.'
+        : reminders.join('\\n\\n'));
   }
 
   Widget _formReadOnly(String label, String value) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF555555), fontWeight: FontWeight.w800)),
-      Text(value, style: const TextStyle(fontWeight: FontWeight.w500)),
-    ]),
-  );
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label,
+              style: const TextStyle(
+                  fontSize: 12,
+                  color: Color(0xFF555555),
+                  fontWeight: FontWeight.w800)),
+          Text(value, style: const TextStyle(fontWeight: FontWeight.w500)),
+        ]),
+      );
 
   void _selectBook(Book book) {
     setState(() => selectedBook = book);
@@ -322,7 +419,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   Widget build(BuildContext context) {
     final pages = <Widget>[
       HomePage(
-        profile: widget.profile,
+        profile: _profile,
         books: books,
         loanCount: loans.length,
         searchQuery: homeQuery,
@@ -345,10 +442,10 @@ class _LibraryHomeState extends State<LibraryHome> {
       ),
       HistoryPage(histories: histories),
       ProfilePage(
-        profile: widget.profile,
-        onSave: (profile) {
-          widget.onSaveProfile(profile);
-          _showNotice('Profil berhasil diperbarui.');
+        profile: _profile,
+        onSave: (profile) async {
+          await widget.onSaveProfile(profile);
+          if (mounted) setState(() => _profile = profile);
         },
         onLogout: widget.onLogout,
       ),
@@ -358,14 +455,14 @@ class _LibraryHomeState extends State<LibraryHome> {
     final body = detailBook == null
         ? pages[selectedTab]
         : BookDetailPage(
-      book: detailBook,
-      profile: widget.profile,
-      alreadyApplied: loans.any(
-            (loan) => loan.book.id == detailBook.id,
-      ),
-      onBack: () => setState(() => selectedBook = null),
-      onBorrow: (date) => _submitBorrow(detailBook, date),
-    );
+            book: detailBook,
+            profile: _profile,
+            alreadyApplied: loans.any(
+              (loan) => loan.book.id == detailBook.id,
+            ),
+            onBack: () => setState(() => selectedBook = null),
+            onBorrow: (date) => _submitBorrow(detailBook, date),
+          );
 
     return Scaffold(
       appBar: AppBar(
@@ -407,7 +504,21 @@ class _LibraryHomeState extends State<LibraryHome> {
           ),
         ],
       ),
-      body: body,
+      body: selectedTab <= 1 && _catalogLoading
+          ? const Center(child: CircularProgressIndicator())
+          : selectedTab <= 1 && _catalogFailed
+              ? const Center(
+                  child: Text(
+                      'Katalog gagal dimuat. Periksa koneksi dan izin Firestore.'))
+              : selectedTab >= 2 &&
+                      selectedTab <= 3 &&
+                      (_loanLoading || _loanFailed)
+                  ? Center(
+                      child: _loanFailed
+                          ? const Text(
+                              'Data pinjaman gagal dimuat. Periksa izin Firestore.')
+                          : const CircularProgressIndicator())
+                  : body,
       bottomNavigationBar: NavigationBar(
         selectedIndex: selectedTab,
         onDestinationSelected: _changeTab,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../data/loan_repository.dart';
 import '../core/constants/app_colors.dart';
 import '../widgets/admin_data_table.dart';
 import '../widgets/admin_page_frame.dart';
@@ -22,62 +23,21 @@ class _HistoryPageState extends State<HistoryPage> {
     'Pembatalan Peminjaman',
     'Pengajuan Pengembalian',
   ];
-  static const List<String> _statuses = [
+  static final List<String> _statuses = [
     'Semua status',
-    'Disetujui',
-    'Dibatalkan',
-    'Dikembalikan',
-    'Menunggu Verifikasi',
+    ...LoanStatus.values.map((status) => status.label),
   ];
 
-  final List<_HistoryEntry> _histories = const [
-    _HistoryEntry(
-      student: 'Alya Putri',
-      book: 'Laut Bercerita',
-      activity: 'Peminjaman Buku',
-      status: 'Disetujui',
-      date: '17 Nov 2026',
-    ),
-    _HistoryEntry(
-      student: 'Bima Pratama',
-      book: 'Bumi Manusia',
-      activity: 'Pembatalan Peminjaman',
-      status: 'Dibatalkan',
-      date: '16 Nov 2026',
-    ),
-    _HistoryEntry(
-      student: 'Citra Lestari',
-      book: 'Filosofi Teras',
-      activity: 'Pengajuan Pengembalian',
-      status: 'Menunggu Verifikasi',
-      date: '16 Nov 2026',
-    ),
-    _HistoryEntry(
-      student: 'Danu Saputra',
-      book: 'Atomic Habits',
-      activity: 'Pengajuan Pengembalian',
-      status: 'Dikembalikan',
-      date: '15 Nov 2026',
-    ),
-    _HistoryEntry(
-      student: 'Eka Wulandari',
-      book: 'Laskar Pelangi',
-      activity: 'Peminjaman Buku',
-      status: 'Disetujui',
-      date: '14 Nov 2026',
-    ),
-  ];
+  late final _records = LoanRepository().watch();
 
   String _selectedActivity = _activities.first;
   String _selectedStatus = _statuses.first;
 
-  List<_HistoryEntry> get _filteredHistories {
-    return _histories.where((history) {
-      final matchesActivity =
-          _selectedActivity == _activities.first ||
+  List<_HistoryEntry> _filterHistories(List<_HistoryEntry> histories) {
+    return histories.where((history) {
+      final matchesActivity = _selectedActivity == _activities.first ||
           history.activity == _selectedActivity;
-      final matchesStatus =
-          _selectedStatus == _statuses.first ||
+      final matchesStatus = _selectedStatus == _statuses.first ||
           history.status == _selectedStatus;
       return matchesActivity && matchesStatus;
     }).toList();
@@ -85,6 +45,44 @@ class _HistoryPageState extends State<HistoryPage> {
 
   @override
   Widget build(BuildContext context) {
+    return StreamBuilder<List<LoanRecord>>(
+      stream: _records,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(child: Text('Riwayat gagal dimuat.'));
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final entries = <_HistoryEntry>[];
+        for (final loan in snapshot.data!) {
+          if (loan.returnedAt != null) {
+            entries.add(_HistoryEntry(
+              student: loan.borrower,
+              book: loan.title,
+              activity: 'Pengajuan Pengembalian',
+              status: loan.status.label,
+              date: loanDate(loan.returnedAt!),
+            ));
+          }
+          entries.add(_HistoryEntry(
+            student: loan.borrower,
+            book: loan.title,
+            activity: loan.status == LoanStatus.cancelled
+                ? 'Pembatalan Peminjaman'
+                : 'Peminjaman Buku',
+            status: loan.returnedAt != null
+                ? LoanStatus.approved.label
+                : loan.status.label,
+            date: loanDate(loan.requestedDate),
+          ));
+        }
+        return _buildContent(_filterHistories(entries));
+      },
+    );
+  }
+
+  Widget _buildContent(List<_HistoryEntry> histories) {
     return SingleChildScrollView(
       child: AdminPageFrame(
         child: LayoutBuilder(
@@ -99,13 +97,13 @@ class _HistoryPageState extends State<HistoryPage> {
               const SizedBox(height: 16),
               _buildFilters(constraints.maxWidth),
               const SizedBox(height: 16),
-              if (_filteredHistories.isEmpty)
+              if (histories.isEmpty)
                 _buildEmptyState()
               else
                 AdminSectionCard(
                   title: 'Daftar Riwayat',
-                  subtitle: '${_filteredHistories.length} aktivitas',
-                  child: _buildHistoryTable(),
+                  subtitle: '${histories.length} aktivitas',
+                  child: _buildHistoryTable(histories),
                 ),
             ],
           ),
@@ -149,7 +147,7 @@ class _HistoryPageState extends State<HistoryPage> {
     );
   }
 
-  Widget _buildHistoryTable() {
+  Widget _buildHistoryTable(List<_HistoryEntry> histories) {
     return AdminDataTable(
       minWidth: 1000,
       rowHeight: 60,
@@ -166,20 +164,20 @@ class _HistoryPageState extends State<HistoryPage> {
         DataColumn(label: AdminTableHeading('STATUS', width: 140)),
       ],
       rows: [
-        for (var index = 0; index < _filteredHistories.length; index++)
+        for (var index = 0; index < histories.length; index++)
           DataRow(
             cells: [
               DataCell(Text('${index + 1}')),
               DataCell(
                 Text(
-                  _filteredHistories[index].student,
+                  histories[index].student,
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
-              DataCell(Text(_filteredHistories[index].book)),
-              DataCell(Text(_filteredHistories[index].activity)),
-              DataCell(Text(_filteredHistories[index].date)),
-              DataCell(StatusBadge(label: _filteredHistories[index].status)),
+              DataCell(Text(histories[index].book)),
+              DataCell(Text(histories[index].activity)),
+              DataCell(Text(histories[index].date)),
+              DataCell(StatusBadge(label: histories[index].status)),
             ],
           ),
       ],

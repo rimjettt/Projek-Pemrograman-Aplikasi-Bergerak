@@ -1,5 +1,11 @@
-import 'package:flutter/material.dart';
+import 'dart:typed_data';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../data/loan_repository.dart';
+import '../../widgets/loan_evidence_photo.dart';
 import '../core/constants/app_colors.dart';
 import '../widgets/admin_data_table.dart';
 import '../widgets/admin_page_frame.dart';
@@ -13,73 +19,77 @@ class LoansPage extends StatefulWidget {
 }
 
 class _LoansPageState extends State<LoansPage> {
-  final List<_LoanRequest> _loanRequests = [
-    _LoanRequest(
-      student: 'Alya Putri',
-      book: 'Laut Bercerita',
-      requestDate: '17 Nov 2026',
-      dueDate: '24 Nov 2026',
-    ),
-    _LoanRequest(
-      student: 'Bima Pratama',
-      book: 'Bumi Manusia',
-      requestDate: '17 Nov 2026',
-      dueDate: '24 Nov 2026',
-    ),
-    _LoanRequest(
-      student: 'Citra Lestari',
-      book: 'Filosofi Teras',
-      requestDate: '16 Nov 2026',
-      dueDate: '23 Nov 2026',
-    ),
-    _LoanRequest(
-      student: 'Danu Saputra',
-      book: 'Atomic Habits',
-      requestDate: '16 Nov 2026',
-      dueDate: '23 Nov 2026',
-      status: _RequestStatus.rejected,
-    ),
-  ];
+  final _repository = LoanRepository();
+  late final _records = _repository.watch();
+  final _busy = <String>{};
 
-  final List<_ReturnRequest> _returnRequests = [
-    _ReturnRequest(
-      student: 'Eka Wulandari',
-      book: 'Laskar Pelangi',
-      requestDate: '17 Nov 2026',
-      condition: 'Baik',
-    ),
-    _ReturnRequest(
-      student: 'Fajar Ramadhan',
-      book: 'Negeri 5 Menara',
-      requestDate: '16 Nov 2026',
-      condition: 'Sampul sedikit rusak',
-    ),
-    _ReturnRequest(
-      student: 'Gita Ananda',
-      book: 'Perahu Kertas',
-      requestDate: '15 Nov 2026',
-      condition: 'Baik',
-    ),
-  ];
-
-  void _updateLoan(int index, _RequestStatus status) {
-    setState(() {
-      _loanRequests[index] = _loanRequests[index].copyWith(status: status);
-    });
-    _showMessage(
-      status == _RequestStatus.approved
-          ? 'Pengajuan peminjaman disetujui.'
-          : 'Pengajuan peminjaman ditolak.',
-    );
+  Future<void> _change(LoanRecord loan, LoanStatus next) async {
+    if (_busy.contains(loan.id)) return;
+    setState(() => _busy.add(loan.id));
+    try {
+      await _repository.change(loan.id, next);
+      if (mounted) _showMessage(next.label);
+    } catch (error) {
+      if (mounted) _showMessage(loanError(error));
+    } finally {
+      if (mounted) setState(() => _busy.remove(loan.id));
+    }
   }
 
-  void _verifyReturn(int index) {
-    setState(() {
-      _returnRequests[index] = _returnRequests[index].copyWith(
-        status: _RequestStatus.verified,
-      );
-    });
-    _showMessage('Pengembalian buku berhasil diverifikasi.');
+  Future<void> _approve(LoanRecord loan) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => _ApproveLoanDialog(
+        loan: loan,
+        onApprove: (condition, photo) => _repository.change(
+          loan.id,
+          LoanStatus.approved,
+          condition: condition,
+          photo: Blob(photo),
+        ),
+      ),
+    );
+    if (saved == true && mounted) _showMessage(LoanStatus.approved.label);
+  }
+
+  void _viewReturn(LoanRecord loan) {
+    final photo = loan.returnPhoto;
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(loan.title),
+        content: SizedBox(
+          width: 450,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Kondisi buku: ${loan.returnCondition ?? '-'}'),
+                if (loan.returnNotes.isNotEmpty) Text(loan.returnNotes),
+                LoanEvidencePhoto(bytes: photo?.bytes),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Tutup')),
+          if (loan.status == LoanStatus.returning)
+            FilledButton(
+              onPressed: _busy.contains(loan.id)
+                  ? null
+                  : () {
+                      Navigator.pop(context);
+                      _change(loan, LoanStatus.returned);
+                    },
+              child: const Text('Verifikasi Pengembalian'),
+            ),
+        ],
+      ),
+    );
   }
 
   void _showMessage(String message) {
@@ -90,6 +100,23 @@ class _LoansPageState extends State<LoansPage> {
 
   @override
   Widget build(BuildContext context) {
+    return StreamBuilder<List<LoanRecord>>(
+      stream: _records,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(
+              child: Text(
+                  'Data peminjaman gagal dimuat. Periksa izin Firestore.'));
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        return _buildTabs(context, snapshot.data!);
+      },
+    );
+  }
+
+  Widget _buildTabs(BuildContext context, List<LoanRecord> records) {
     return DefaultTabController(
       length: 2,
       child: Column(
@@ -172,45 +199,39 @@ class _LoansPageState extends State<LoansPage> {
                           width: 160,
                         ),
                       ),
-                      DataColumn(label: AdminTableHeading('STATUS', width: 120)),
+                      DataColumn(
+                          label: AdminTableHeading('STATUS', width: 120)),
                       DataColumn(label: AdminTableHeading('AKSI', width: 150)),
                     ],
                     rows: [
-                      for (var index = 0;
-                          index < _loanRequests.length;
-                          index++)
+                      for (final loan in records)
                         _RequestRow(
                           cells: [
-                            _loanRequests[index].student,
-                            _loanRequests[index].book,
-                            _loanRequests[index].requestDate,
-                            _loanRequests[index].dueDate,
+                            loan.borrower,
+                            loan.title,
+                            loanDate(loan.requestedDate),
+                            loan.dueDate == null
+                                ? '-'
+                                : loanDate(loan.dueDate!),
                           ],
-                          status: _loanRequests[index].status,
-                          actions: _loanRequests[index].status ==
-                                  _RequestStatus.pending
+                          status: loan.status,
+                          actions: loan.status == LoanStatus.pending &&
+                                  !_busy.contains(loan.id)
                               ? Wrap(
-                                  spacing: 4,
-                                  runSpacing: 2,
+                                  spacing: 8,
                                   children: [
                                     _ActionButton(
                                       label: 'Setujui',
                                       icon: Icons.check_rounded,
                                       isPrimary: true,
-                                      onPressed: () => _updateLoan(
-                                        index,
-                                        _RequestStatus.approved,
-                                      ),
+                                      onPressed: () => _approve(loan),
                                     ),
-                                    const SizedBox(width: 8),
                                     _ActionButton(
                                       label: 'Tolak',
                                       icon: Icons.close_rounded,
                                       isPrimary: false,
-                                      onPressed: () => _updateLoan(
-                                        index,
-                                        _RequestStatus.rejected,
-                                      ),
+                                      onPressed: () =>
+                                          _change(loan, LoanStatus.rejected),
                                     ),
                                   ],
                                 )
@@ -243,30 +264,27 @@ class _LoansPageState extends State<LoansPage> {
                       DataColumn(
                         label: AdminTableHeading('KONDISI BUKU', width: 150),
                       ),
-                      DataColumn(label: AdminTableHeading('STATUS', width: 120)),
+                      DataColumn(
+                          label: AdminTableHeading('STATUS', width: 120)),
                       DataColumn(label: AdminTableHeading('AKSI', width: 180)),
                     ],
                     rows: [
-                      for (var index = 0;
-                          index < _returnRequests.length;
-                          index++)
+                      for (final loan
+                          in records.where((loan) => loan.returnedAt != null))
                         _RequestRow(
                           cells: [
-                            _returnRequests[index].student,
-                            _returnRequests[index].book,
-                            _returnRequests[index].requestDate,
-                            _returnRequests[index].condition,
+                            loan.borrower,
+                            loan.title,
+                            loanDate(loan.returnedAt!),
+                            loan.returnCondition ?? '-',
                           ],
-                          status: _returnRequests[index].status,
-                          actions: _returnRequests[index].status ==
-                                  _RequestStatus.awaitingVerification
-                              ? _ActionButton(
-                                  label: 'Verifikasi Pengembalian',
-                                  icon: Icons.verified_outlined,
-                                  isPrimary: true,
-                                  onPressed: () => _verifyReturn(index),
-                                )
-                              : null,
+                          status: loan.status,
+                          actions: _ActionButton(
+                            label: 'Periksa bukti',
+                            icon: Icons.photo_outlined,
+                            isPrimary: loan.status == LoanStatus.returning,
+                            onPressed: () => _viewReturn(loan),
+                          ),
                         ),
                     ],
                   ),
@@ -381,32 +399,32 @@ class _ActionButton extends StatelessWidget {
 class _StatusBadge extends StatelessWidget {
   const _StatusBadge({required this.status});
 
-  final _RequestStatus status;
+  final LoanStatus status;
 
   @override
   Widget build(BuildContext context) {
     final (label, background, foreground) = switch (status) {
-      _RequestStatus.pending => (
+      LoanStatus.pending => (
           'Menunggu Persetujuan',
           AppColors.pale,
           const Color(0xFF8A642D),
         ),
-      _RequestStatus.approved => (
+      LoanStatus.approved => (
           'Disetujui',
           const Color(0xFFE7F1E9),
           AppColors.navy,
         ),
-      _RequestStatus.rejected => (
-          'Ditolak',
+      LoanStatus.rejected || LoanStatus.cancelled => (
+          status.label,
           const Color(0xFFF8E7E4),
           const Color(0xFF9A4438),
         ),
-      _RequestStatus.awaitingVerification => (
+      LoanStatus.returning => (
           'Menunggu Verifikasi',
           AppColors.pale,
           const Color(0xFF8A642D),
         ),
-      _RequestStatus.verified => (
+      LoanStatus.returned => (
           'Terverifikasi',
           const Color(0xFFE7F1E9),
           AppColors.navy,
@@ -438,66 +456,130 @@ class _RequestRow {
   });
 
   final List<String> cells;
-  final _RequestStatus status;
+  final LoanStatus status;
   final Widget? actions;
 }
 
-enum _RequestStatus {
-  pending,
-  approved,
-  rejected,
-  awaitingVerification,
-  verified,
+class _ApproveLoanDialog extends StatefulWidget {
+  const _ApproveLoanDialog({required this.loan, required this.onApprove});
+
+  final LoanRecord loan;
+  final Future<void> Function(String, Uint8List) onApprove;
+
+  @override
+  State<_ApproveLoanDialog> createState() => _ApproveLoanDialogState();
 }
 
-class _LoanRequest {
-  const _LoanRequest({
-    required this.student,
-    required this.book,
-    required this.requestDate,
-    required this.dueDate,
-    this.status = _RequestStatus.pending,
-  });
+class _ApproveLoanDialogState extends State<_ApproveLoanDialog> {
+  String? _condition;
+  Uint8List? _photo;
+  String? _error;
+  bool _picking = false;
+  bool _saving = false;
 
-  final String student;
-  final String book;
-  final String requestDate;
-  final String dueDate;
-  final _RequestStatus status;
-
-  _LoanRequest copyWith({_RequestStatus? status}) {
-    return _LoanRequest(
-      student: student,
-      book: book,
-      requestDate: requestDate,
-      dueDate: dueDate,
-      status: status ?? this.status,
-    );
+  Future<void> _pickPhoto() async {
+    setState(() {
+      _picking = true;
+      _error = null;
+    });
+    try {
+      final image = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 900,
+        imageQuality: 75,
+      );
+      if (image == null || !mounted) return;
+      final photo = await image.readAsBytes();
+      if (!mounted) return;
+      if (photo.isEmpty || photo.length > maxLoanPhotoBytes) {
+        setState(() => _error = 'Pilih foto dengan ukuran maksimal 500 KB.');
+        return;
+      }
+      setState(() => _photo = photo);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Foto gagal dibuka. Coba lagi.');
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
   }
-}
 
-class _ReturnRequest {
-  const _ReturnRequest({
-    required this.student,
-    required this.book,
-    required this.requestDate,
-    required this.condition,
-    this.status = _RequestStatus.awaitingVerification,
-  });
+  Future<void> _save() async {
+    final condition = _condition;
+    final photo = _photo;
+    if (_saving || _picking || condition == null || photo == null) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onApprove(condition, photo);
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = loanError(error);
+      });
+    }
+  }
 
-  final String student;
-  final String book;
-  final String requestDate;
-  final String condition;
-  final _RequestStatus status;
-
-  _ReturnRequest copyWith({_RequestStatus? status}) {
-    return _ReturnRequest(
-      student: student,
-      book: book,
-      requestDate: requestDate,
-      condition: condition,
-      status: status ?? this.status,
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: const Text('Catat Kondisi Awal Buku'),
+        content: SizedBox(
+          width: 430,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('${widget.loan.title} · ${widget.loan.borrower}'),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  decoration: const InputDecoration(
+                      labelText: 'Kondisi saat diserahkan'),
+                  items: [
+                    for (final condition in initialBookConditions)
+                      DropdownMenuItem(
+                          value: condition, child: Text(condition)),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (value) => setState(() => _condition = value),
+                ),
+                const SizedBox(height: 12),
+                if (_photo != null) LoanEvidencePhoto(bytes: _photo),
+                OutlinedButton.icon(
+                  onPressed: _saving || _picking ? null : _pickPhoto,
+                  icon: const Icon(Icons.add_a_photo_outlined),
+                  label: Text(
+                      _photo == null ? 'Pilih Foto Awal' : 'Ganti Foto Awal'),
+                ),
+                if (_error case final error?)
+                  Text(error,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error)),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed:
+                _saving || _picking || _condition == null || _photo == null
+                    ? null
+                    : _save,
+            child: Text(_saving ? 'Menyimpan…' : 'Simpan dan Setujui'),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -4,7 +4,7 @@ import 'package:pustakaku_flutter/models/book.dart';
 void main() {
   test('Book menyimpan data buku dengan benar', () {
     final book = Book(
-      id: 1,
+      id: 'seed-1',
       title: 'Clean Code',
       author: 'Robert C. Martin',
       category: 'Pemrograman',
@@ -16,7 +16,7 @@ void main() {
       description: 'Buku tentang penulisan kode yang baik.',
     );
 
-    expect(book.id, 1);
+    expect(book.id, 'seed-1');
     expect(book.title, 'Clean Code');
     expect(book.stock, 3);
   });

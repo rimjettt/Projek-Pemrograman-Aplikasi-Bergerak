@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../data/book_repository.dart';
+import '../../models/book.dart';
 import '../core/constants/app_colors.dart';
 import '../widgets/admin_page_header.dart';
 import '../widgets/admin_data_table.dart';
@@ -25,87 +27,23 @@ class _CatalogPageState extends State<CatalogPage> {
     'Pendidikan',
     'Sejarah',
     'Sains',
+    'Pemrograman',
+    'Rekayasa Perangkat Lunak',
+    'Algoritma',
+    'Basis Data',
+    'UI/UX',
   ];
 
   final TextEditingController _searchController = TextEditingController();
 
-  // Data demo lokal. Belum terhubung ke database.
-  // Field mengikuti model Book pada aplikasi User.
-  final List<_BookRecord> _books = [
-    const _BookRecord(
-      id: 1,
-      title: 'Laut Bercerita',
-      author: 'Leila S. Chudori',
-      category: 'Novel',
-      stock: 12,
-      condition: 'Baik',
-      year: '',
-      publisher: '',
-      isbn: '',
-      description: '',
-      coverUrl: '',
-    ),
-    const _BookRecord(
-      id: 2,
-      title: 'Bumi Manusia',
-      author: 'Pramoedya Ananta Toer',
-      category: 'Sejarah',
-      stock: 8,
-      condition: 'Baik',
-      year: '',
-      publisher: '',
-      isbn: '',
-      description: '',
-      coverUrl: '',
-    ),
-    const _BookRecord(
-      id: 3,
-      title: 'Filosofi Teras',
-      author: 'Henry Manampiring',
-      category: 'Pengembangan Diri',
-      stock: 5,
-      condition: 'Rusak Ringan',
-      year: '',
-      publisher: '',
-      isbn: '',
-      description: '',
-      coverUrl: '',
-    ),
-    const _BookRecord(
-      id: 4,
-      title: 'Atomic Habits',
-      author: 'James Clear',
-      category: 'Pengembangan Diri',
-      stock: 9,
-      condition: 'Baik',
-      year: '',
-      publisher: '',
-      isbn: '',
-      description: '',
-      coverUrl: '',
-    ),
-    const _BookRecord(
-      id: 5,
-      title: 'Fisika Dasar',
-      author: 'Halliday, Resnick, Walker',
-      category: 'Pendidikan',
-      stock: 0,
-      condition: 'Perlu Perbaikan',
-      year: '',
-      publisher: '',
-      isbn: '',
-      description: '',
-      coverUrl: '',
-    ),
-  ];
-
+  final _repository = BookRepository();
+  late final _booksStream = _repository.watchBooks();
   String _selectedCategory = _categories.first;
-  int _nextBookId = 6;
 
-  List<_BookRecord> get _filteredBooks {
+  List<Book> _filterBooks(List<Book> books) {
     final query = _searchController.text.trim().toLowerCase();
 
-    return _books.where((book) {
+    return books.where((book) {
       final matchesQuery = query.isEmpty ||
           book.title.toLowerCase().contains(query) ||
           book.author.toLowerCase().contains(query) ||
@@ -118,35 +56,20 @@ class _CatalogPageState extends State<CatalogPage> {
     }).toList();
   }
 
-  Future<void> _openBookForm({int? index}) async {
-    final book = index == null ? null : _books[index];
-
-    final result = await showDialog<_BookRecord>(
+  Future<void> _openBookForm({Book? book}) async {
+    await showDialog<void>(
       context: context,
-      builder: (context) => _BookFormDialog(
-        book: book,
-        newId: _nextBookId,
-      ),
+      barrierDismissible: false,
+      builder: (context) => _BookFormDialog(book: book, onSave: _repository.save),
     );
-
-    if (result == null || !mounted) return;
-
-    setState(() {
-      if (index == null) {
-        _books.insert(0, result);
-        _nextBookId++;
-      } else {
-        _books[index] = result;
-      }
-    });
   }
 
-  Future<void> _deleteBook(int index) async {
+  Future<void> _deleteBook(Book book) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Hapus Buku'),
-        content: Text('Hapus "${_books[index].title}" dari katalog?'),
+        content: Text('Hapus "${book.title}" dari katalog?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -165,9 +88,21 @@ class _CatalogPageState extends State<CatalogPage> {
 
     if (confirmed != true || !mounted) return;
 
-    setState(() {
-      _books.removeAt(index);
-    });
+    try {
+      await _repository.delete(book.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Buku dihapus dari katalog.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is StateError
+          ? error.message
+          : 'Buku gagal dihapus. Coba lagi.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    }
   }
 
   @override
@@ -192,10 +127,22 @@ class _CatalogPageState extends State<CatalogPage> {
               const SizedBox(height: 20),
               _buildToolbar(constraints.maxWidth),
               const SizedBox(height: 20),
-              AdminSectionCard(
-                title: 'Daftar Buku',
-                subtitle: '${_filteredBooks.length} buku ditampilkan',
-                child: _buildBookTable(),
+              StreamBuilder<List<Book>>(
+                stream: _booksStream,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return const Text('Katalog gagal dimuat. Periksa koneksi dan izin Firestore.');
+                  }
+                  if (!snapshot.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final books = _filterBooks(snapshot.data!);
+                  return AdminSectionCard(
+                    title: 'Daftar Buku',
+                    subtitle: '${books.length} buku ditampilkan',
+                    child: _buildBookTable(books),
+                  );
+                },
               ),
             ],
           ),
@@ -252,8 +199,8 @@ class _CatalogPageState extends State<CatalogPage> {
     );
   }
 
-  Widget _buildBookTable() {
-    if (_filteredBooks.isEmpty) {
+  Widget _buildBookTable(List<Book> filteredBooks) {
+    if (filteredBooks.isEmpty) {
       return const Padding(
         padding: EdgeInsets.all(24),
         child: Center(
@@ -268,17 +215,15 @@ class _CatalogPageState extends State<CatalogPage> {
       columnSpacing: 14,
       columns: const [
         DataColumn(label: AdminTableHeading('COVER & JUDUL', width: 190)),
+        DataColumn(label: AdminTableHeading('AKSI', width: 100)),
         DataColumn(label: AdminTableHeading('PENULIS', width: 160)),
         DataColumn(label: AdminTableHeading('KATEGORI', width: 140)),
         DataColumn(label: AdminTableHeading('TAHUN', width: 70)),
         DataColumn(label: AdminTableHeading('PENERBIT', width: 130)),
         DataColumn(label: AdminTableHeading('STOK', width: 60)),
         DataColumn(label: AdminTableHeading('KONDISI', width: 140)),
-        DataColumn(label: AdminTableHeading('AKSI', width: 100)),
       ],
-      rows: _filteredBooks.map((book) {
-        final index = _books.indexOf(book);
-
+      rows: filteredBooks.map((book) {
         return DataRow(
           cells: [
             DataCell(
@@ -303,31 +248,31 @@ class _CatalogPageState extends State<CatalogPage> {
                 ],
               ),
             ),
-            DataCell(Text(book.author)),
-            DataCell(Text(book.category)),
-            DataCell(Text(book.year.isEmpty ? '-' : book.year)),
-            DataCell(Text(book.publisher.isEmpty ? '-' : book.publisher)),
-            DataCell(Text('${book.stock}')),
-            DataCell(StatusBadge(label: book.condition)),
             DataCell(
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
                     tooltip: 'Edit buku',
-                    onPressed: () => _openBookForm(index: index),
+                    onPressed: () => _openBookForm(book: book),
                     icon: const Icon(Icons.edit_outlined),
                     color: AppColors.navy,
                   ),
                   IconButton(
                     tooltip: 'Hapus buku',
-                    onPressed: () => _deleteBook(index),
+                    onPressed: () => _deleteBook(book),
                     icon: const Icon(Icons.delete_outline),
                     color: const Color(0xFF9A4438),
                   ),
                 ],
               ),
             ),
+            DataCell(Text(book.author)),
+            DataCell(Text(book.category)),
+            DataCell(Text(book.year.isEmpty ? '-' : book.year)),
+            DataCell(Text(book.publisher.isEmpty ? '-' : book.publisher)),
+            DataCell(Text('${book.stock}')),
+            DataCell(StatusBadge(label: book.condition)),
           ],
         );
       }).toList(),
@@ -396,46 +341,14 @@ class _CoverPlaceholder extends StatelessWidget {
   }
 }
 
-class _BookRecord {
-  const _BookRecord({
-    required this.id,
-    required this.title,
-    required this.author,
-    required this.category,
-    required this.stock,
-    required this.condition,
-    required this.year,
-    required this.publisher,
-    required this.isbn,
-    required this.description,
-    required this.coverUrl,
-    this.coverBytes,
-  });
-
-  final int id;
-  final String title;
-  final String author;
-  final String category;
-  final int stock;
-  final String condition;
-  final String year;
-  final String publisher;
-  final String isbn;
-  final String description;
-  final String coverUrl;
-
-  // Data gambar sementara dalam memori aplikasi.
-  final Uint8List? coverBytes;
-}
-
 class _BookFormDialog extends StatefulWidget {
   const _BookFormDialog({
     this.book,
-    required this.newId,
+    required this.onSave,
   });
 
-  final _BookRecord? book;
-  final int newId;
+  final Book? book;
+  final Future<void> Function(Book) onSave;
 
   @override
   State<_BookFormDialog> createState() => _BookFormDialogState();
@@ -448,6 +361,11 @@ class _BookFormDialogState extends State<_BookFormDialog> {
     'Pendidikan',
     'Sejarah',
     'Sains',
+    'Pemrograman',
+    'Rekayasa Perangkat Lunak',
+    'Algoritma',
+    'Basis Data',
+    'UI/UX',
   ];
 
   static const List<String> _conditions = [
@@ -470,6 +388,7 @@ class _BookFormDialogState extends State<_BookFormDialog> {
   late String _category;
   late String _condition;
   Uint8List? _coverBytes;
+  bool _saving = false;
   bool _removeExistingUrlCover = false;
 
   @override
@@ -518,6 +437,13 @@ class _BookFormDialogState extends State<_BookFormDialog> {
       final bytes = await selectedImage.readAsBytes();
       if (!mounted) return;
 
+      if (bytes.length > 500 * 1024) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Ukuran sampul maksimal 500 KB.')),
+        );
+        return;
+      }
+
       setState(() {
         _coverBytes = bytes;
         _removeExistingUrlCover = true;
@@ -538,15 +464,13 @@ class _BookFormDialogState extends State<_BookFormDialog> {
     });
   }
 
-  void _save() {
-    if (!_formKey.currentState!.validate()) return;
+  Future<void> _save() async {
+    if (_saving || !_formKey.currentState!.validate()) return;
 
     final existingBook = widget.book;
 
-    Navigator.pop(
-      context,
-      _BookRecord(
-        id: existingBook?.id ?? widget.newId,
+    final book = Book(
+        id: existingBook?.id ?? '',
         title: _titleController.text.trim(),
         author: _authorController.text.trim(),
         category: _category,
@@ -560,8 +484,19 @@ class _BookFormDialogState extends State<_BookFormDialog> {
             ? ''
             : (existingBook?.coverUrl ?? ''),
         coverBytes: _coverBytes,
-      ),
     );
+    setState(() => _saving = true);
+    try {
+      await widget.onSave(book);
+      if (mounted) Navigator.pop(context);
+    } on Exception {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Buku gagal disimpan. Periksa koneksi dan izin Firestore.')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   String? _requiredValidator(String? value) {
@@ -652,8 +587,7 @@ class _BookFormDialogState extends State<_BookFormDialog> {
           ],
         ),
         const Text(
-          'Pilih gambar sampul dari galeri perangkat. Dalam versi demo ini, '
-              'gambar disimpan sementara selama aplikasi berjalan.',
+          'Pilih gambar sampul dari galeri perangkat (maksimal 500 KB). Jumlah stok adalah eksemplar yang tersedia.',
           style: TextStyle(fontSize: 12, color: Colors.black54),
         ),
       ],
@@ -678,7 +612,7 @@ class _BookFormDialogState extends State<_BookFormDialog> {
                   value: _category,
                   hintText: 'Pilih kategori buku',
                   items: [
-                    for (final category in _categories)
+                    for (final category in {..._categories, _category})
                       DropdownMenuItem(
                         value: category,
                         child: Text(category),
@@ -787,11 +721,11 @@ class _BookFormDialogState extends State<_BookFormDialog> {
       actionsAlignment: MainAxisAlignment.end,
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: _saving ? null : () => Navigator.pop(context),
           child: const Text('Batal'),
         ),
         FilledButton(
-          onPressed: _save,
+          onPressed: _saving ? null : _save,
           child: const Text('Simpan Buku'),
         ),
       ],

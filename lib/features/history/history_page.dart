@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_colors.dart';
 import '../../models/loan_history.dart';
+import '../../data/violation_repository.dart';
 
 /// Menu Riwayat tetap satu di bottom navigation.
 /// Di dalamnya terdapat filter: Semua, Peminjaman, dan Pengembalian.
@@ -20,12 +21,9 @@ class HistoryPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Data dari LibraryHome sudah diurutkan terbaru lebih dulu.
-    final borrowing = histories
-        .where((history) => !_isReturnActivity(history))
-        .toList();
-    final returning = histories
-        .where(_isReturnActivity)
-        .toList();
+    final borrowing =
+        histories.where((history) => !_isReturnActivity(history)).toList();
+    final returning = histories.where(_isReturnActivity).toList();
 
     return DefaultTabController(
       length: 3,
@@ -149,14 +147,14 @@ class _HistoryList extends StatelessWidget {
       itemBuilder: (context, index) {
         final history = histories[index];
         final isReturn =
-        history.activity.toLowerCase().contains('pengembalian');
+            history.activity.toLowerCase().contains('pengembalian');
         final isCanceled =
-        history.activity.toLowerCase().contains('pembatalan');
+            history.activity.toLowerCase().contains('pembatalan');
         final icon = isReturn
             ? Icons.assignment_return_outlined
             : isCanceled
-            ? Icons.cancel_outlined
-            : Icons.menu_book_outlined;
+                ? Icons.cancel_outlined
+                : Icons.menu_book_outlined;
 
         final status = history.status.toLowerCase();
         final Color statusColor;
@@ -228,25 +226,78 @@ class _HistoryList extends StatelessWidget {
                           color: Colors.grey,
                         ),
                       ),
+                      if (history.fineLoanId case final loanId?)
+                        _FineStatus(
+                            key: ValueKey(loanId),
+                            loanId: loanId,
+                            reason: history.fineReason),
                       if (history.condition != null) ...[
                         const SizedBox(height: 6),
-                        Text('Kondisi buku saat dikembalikan: ${history.condition}',
+                        Text(
+                            'Kondisi buku saat dikembalikan: ${history.condition}',
                             style: const TextStyle(fontSize: 12, color: navy)),
                       ],
-                      if (history.notes != null && history.notes!.trim().isNotEmpty) ...[
+                      if (history.notes != null &&
+                          history.notes!.trim().isNotEmpty) ...[
                         const SizedBox(height: 3),
-                        Text('Keterangan: ${history.notes}', style: const TextStyle(fontSize: 12)),
+                        Text('Keterangan: ${history.notes}',
+                            style: const TextStyle(fontSize: 12)),
                       ],
-                      if (history.photoPath != null && history.photoPath!.isNotEmpty) ...[
+                      if (history.photoPath != null &&
+                          history.photoPath!.isNotEmpty) ...[
                         const SizedBox(height: 3),
-                        Text('Foto terlampir: ${history.photoPath!.split('/').last}',
-                            style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                        Text(
+                            'Foto terlampir: ${history.photoPath!.split('/').last}',
+                            style: const TextStyle(
+                                fontSize: 11, color: Colors.grey)),
                       ],
                     ],
                   ),
                 ),
               ],
             ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _FineStatus extends StatefulWidget {
+  const _FineStatus({super.key, required this.loanId, required this.reason});
+
+  final String loanId;
+  final String? reason;
+
+  @override
+  State<_FineStatus> createState() => _FineStatusState();
+}
+
+class _FineStatusState extends State<_FineStatus> {
+  late final _verification = ViolationRepository().watchForLoan(widget.loanId);
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<ViolationVerification?>(
+      stream: _verification,
+      builder: (context, snapshot) {
+        final fine = snapshot.data;
+        final amount = fine?.fineAmount ?? 0;
+        if (amount <= 0) return const SizedBox.shrink();
+        final paid = fine!.paidAt != null;
+        return Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                  'Denda ${formatRupiah(amount)} · ${paid ? 'Lunas' : 'Belum dibayar'}',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: paid ? navy : Colors.red.shade700)),
+              Text(widget.reason ?? 'Pelanggaran peminjaman'),
+              if (!paid) const Text('Bayar tunai ke petugas perpustakaan.'),
+            ],
           ),
         );
       },

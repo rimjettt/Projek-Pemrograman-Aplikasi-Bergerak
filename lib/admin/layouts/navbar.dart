@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../service_backend/auth_service.dart';
 import '../core/constants/app_colors.dart';
 
 class Navbar extends StatelessWidget {
@@ -218,12 +219,15 @@ class Navbar extends StatelessWidget {
           const SizedBox(width: 4),
           IconButton(
             tooltip: 'Logout',
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Fitur logout belum tersedia pada demo.'),
-                ),
-              );
+            onPressed: () async {
+              try {
+                await AuthService().logout();
+              } catch (_) {
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Gagal keluar. Coba lagi.')),
+                );
+              }
             },
             icon: const Icon(Icons.logout_outlined),
             color: AppColors.textSecondary,

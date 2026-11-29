@@ -1,5 +1,7 @@
+import 'dart:typed_data';
+
 class Book {
-  final int id;
+  final String id;
   final String title;
   final String author;
   final String category;
@@ -8,6 +10,8 @@ class Book {
   final String year;
   final String publisher;
   final String description;
+  final String condition;
+  final Uint8List? coverBytes;
   int stock;
 
   Book({
@@ -21,5 +25,7 @@ class Book {
     required this.year,
     required this.publisher,
     required this.description,
+    this.condition = 'Baik',
+    this.coverBytes,
   });
 }
