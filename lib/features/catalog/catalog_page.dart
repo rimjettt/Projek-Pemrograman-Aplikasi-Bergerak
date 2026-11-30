@@ -304,7 +304,7 @@ class _CatalogPageState extends State<CatalogPage> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // Kartu rekomendasi dibatasi agar tidak membesar berlebihan di laptop.
+
         final tileWidth =
             (constraints.maxWidth * 0.23).clamp(150.0, 190.0).toDouble();
         final tileHeight = tileWidth * 1.34 + 112;
@@ -420,7 +420,7 @@ class _CatalogPageState extends State<CatalogPage> {
         else
           LayoutBuilder(
             builder: (context, constraints) {
-              // Lebar kartu dijaga tetap proporsional pada setiap ukuran layar.
+
               final crossAxisCount =
                   (constraints.maxWidth / 190).floor().clamp(2, 5).toInt();
               const spacing = 16.0;
