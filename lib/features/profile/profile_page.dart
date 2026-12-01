@@ -274,8 +274,7 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget _profileInfo(String label, String value) {
-    // Mode normal: tampilannya tetap berupa kotak outline seperti TextField,
-    // tetapi hanya dekorasi untuk membaca data (bukan input yang bisa ditekan).
+
     return InputDecorator(
       isEmpty: false,
       decoration: InputDecoration(
@@ -317,8 +316,7 @@ class _ProfilePageState extends State<ProfilePage> {
     List<TextInputFormatter>? inputFormatters,
   }) {
     return IgnorePointer(
-      // Dalam mode normal, kotak tetap terlihat seperti TextField,
-      // tetapi tidak merespons ketukan atau memunculkan keyboard.
+
       ignoring: !editing,
       child: TextField(
         controller: controller,
