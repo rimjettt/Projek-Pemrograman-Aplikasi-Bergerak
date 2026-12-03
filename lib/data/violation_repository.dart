@@ -158,7 +158,7 @@ class ViolationRepository {
               : Timestamp.fromDate(now.add(Duration(days: days))),
         };
         tx.update(doc, data);
-      } else {
+      } else if (check.data()?['suspendStartedAt'] != null) {
         tx.update(doc, {'suspendEndedAt': FieldValue.serverTimestamp()});
       }
       tx.update(profile, {'suspended': suspended});

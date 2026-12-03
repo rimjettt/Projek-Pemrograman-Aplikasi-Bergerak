@@ -20,6 +20,7 @@ class AuthGate extends StatelessWidget {
     await FirebaseFirestore.instance.collection('pengguna').doc(uid).update({
       'nama': profile.name.trim(),
       'nim': profile.nim.trim(),
+      if (profile.photoBase64 != null) 'photoBase64': profile.photoBase64,
     });
   }
 

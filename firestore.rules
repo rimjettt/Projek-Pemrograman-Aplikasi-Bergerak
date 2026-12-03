@@ -87,12 +87,39 @@ service cloud.firestore {
       }
 
       allow get: if isAdmin() || (isLoggedIn() && ownsLoan(get(loanPath(id)).data));
-      allow list: if isAdmin();
+      allow list: if isAdmin() || ownsLoan(resource.data);
       allow create: if isAdmin()
         && exists(loanPath(id))
         && request.resource.data.keys().hasOnly(['verifiedAt', 'fineAmount'])
         && request.resource.data.verifiedAt == request.time
         && validFine();
+      function validSuspendChange() {
+        let before = resource.data;
+        let after = request.resource.data;
+        let fields = after.diff(before).affectedKeys();
+        let loan = get(loanPath(id)).data;
+        let profile = /databases/$(database)/documents/pengguna/$(loan.uid);
+        return (
+          fields.hasOnly(['uid', 'bookTitle', 'reason', 'suspendStartedAt',
+            'suspendDays', 'suspendUntil', 'suspendEndedAt'])
+          && after.uid == loan.uid && after.bookTitle == loan.title
+          && after.reason is string && after.suspendStartedAt is timestamp
+          && after.suspendDays is int && after.suspendDays >= 0
+          && !('suspendEndedAt' in after)
+          && ((after.suspendDays == 0 && !('suspendUntil' in after))
+            || (after.suspendDays > 0 && after.suspendUntil is timestamp
+              && after.suspendUntil > after.suspendStartedAt))
+          && getAfter(profile).data.suspended == true
+        ) || (
+          fields.hasOnly(['suspendEndedAt'])
+          && before.uid == loan.uid
+          && before.suspendStartedAt is timestamp
+          && after.suspendEndedAt == request.time
+          && getAfter(profile).data.suspended == false
+        );
+      }
+
+      allow update: if isAdmin() && exists(loanPath(id)) && validSuspendChange();
       allow update: if isAdmin()
         && exists(loanPath(id))
         && resource.data.get('paidAt', null) == null

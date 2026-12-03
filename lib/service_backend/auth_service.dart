@@ -95,6 +95,7 @@ class AuthService {
     return StudentProfile(
       name: data['nama'] ?? '',
       nim: data['nim'] ?? '',
+      photoBase64: data['photoBase64'] is String ? data['photoBase64'] : null,
       email: _auth.currentUser?.email ?? data['email'] ?? '',
     );
   }
