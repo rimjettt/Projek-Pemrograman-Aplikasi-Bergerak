@@ -8,6 +8,8 @@ class Loan {
   final String status;
   final String dueDate;
   final String borrowDate;
+
+  final String applicationDate;
   final String? returnStatus;
   final String borrowerName;
   final String initialCondition;
@@ -17,19 +19,20 @@ class Loan {
   final String returnPhotoPath;
 
   Loan(
-    this.book, {
-    this.id = '',
-    this.status = 'Menunggu persetujuan',
-    this.dueDate = 'Ditetapkan setelah buku diserahkan',
-    this.borrowDate = '',
-    this.returnStatus,
-    this.borrowerName = '',
-    this.initialCondition = 'Baik',
-    this.initialPhoto,
-    this.returnCondition,
-    this.returnNotes = '',
-    this.returnPhotoPath = '',
-  });
+      this.book, {
+        this.id = '',
+        this.status = 'Menunggu persetujuan',
+        this.dueDate = 'Ditetapkan setelah buku diserahkan',
+        this.borrowDate = '',
+        this.applicationDate = '',
+        this.returnStatus,
+        this.borrowerName = '',
+        this.initialCondition = 'Baik',
+        this.initialPhoto,
+        this.returnCondition,
+        this.returnNotes = '',
+        this.returnPhotoPath = '',
+      });
 
   Loan copyWith({
     String? returnStatus,
@@ -43,6 +46,7 @@ class Loan {
       status: status,
       dueDate: dueDate,
       borrowDate: borrowDate,
+      applicationDate: applicationDate,
       returnStatus: returnStatus ?? this.returnStatus,
       borrowerName: borrowerName,
       initialCondition: initialCondition,

@@ -175,7 +175,12 @@ class _LibraryHomeState extends State<LibraryHome> {
             book,
             id: record.id,
             status: record.status.label,
+
             borrowDate: loanDate(record.requestedDate),
+
+            applicationDate: record.status == LoanStatus.pending
+                ? loanDate(record.updatedAt)
+                : '',
             dueDate:
             due == null ? 'Ditetapkan setelah disetujui' : loanDate(due),
             borrowerName: record.borrower,
@@ -462,10 +467,11 @@ class _LibraryHomeState extends State<LibraryHome> {
       ),
       LoansPage(
         loans: loans,
+        catalog: books,
         onCancelLoan: _cancelLoan,
         onReturnRequest: _requestReturn,
       ),
-      HistoryPage(histories: histories),
+      HistoryPage(histories: histories, catalog: books),
       ProfilePage(
         profile: _profile,
         onSave: (profile) async {

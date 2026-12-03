@@ -2,30 +2,28 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../core/app_colors.dart';
+import '../../models/book.dart';
 import '../../models/loan_history.dart';
 import '../../data/violation_repository.dart';
+import '../../widgets/book_cover.dart';
 
-/// Menu Riwayat tetap satu di bottom navigation.
-/// Di dalamnya terdapat filter: Semua, Peminjaman, Pengembalian, dan Suspend.
 class HistoryPage extends StatelessWidget {
   final List<LoanHistory> histories;
+  final List<Book> catalog;
 
   const HistoryPage({
     super.key,
     required this.histories,
+    this.catalog = const [],
   });
 
-  bool _isReturnActivity(LoanHistory history) {
-    return history.activity.toLowerCase().contains('pengembalian');
-  }
+  bool _isReturn(LoanHistory item) =>
+      item.activity.toLowerCase().contains('pengembalian');
 
   @override
   Widget build(BuildContext context) {
-    // Data dari LibraryHome sudah diurutkan terbaru lebih dulu.
-    final borrowing =
-    histories.where((history) => !_isReturnActivity(history)).toList();
-    final returning = histories.where(_isReturnActivity).toList();
-
+    final borrow = histories.where((entry) => !_isReturn(entry)).toList();
+    final returning = histories.where(_isReturn).toList();
     return DefaultTabController(
       length: 4,
       child: Column(
@@ -33,39 +31,34 @@ class HistoryPage extends StatelessWidget {
         children: [
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 20, 16, 12),
-            child: Text(
-              'Riwayat',
-              style: TextStyle(
-                fontSize: 21,
-                fontWeight: FontWeight.bold,
-                color: navy,
-              ),
-            ),
+            child: Text('Riwayat',
+                style: TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.bold,
+                    color: navy)),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Container(
               padding: const EdgeInsets.all(4),
               decoration: BoxDecoration(
                 color: pale,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: TabBar(
                 isScrollable: false,
+                labelPadding: EdgeInsets.zero,
+                indicatorSize: TabBarIndicatorSize.tab,
+                dividerColor: Colors.transparent,
                 labelColor: navy,
                 unselectedLabelColor: Colors.black54,
                 labelStyle: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                ),
-                unselectedLabelStyle: const TextStyle(fontSize: 10),
-                indicatorSize: TabBarIndicatorSize.tab,
-                dividerColor: Colors.transparent,
+                    fontSize: 10.5, fontWeight: FontWeight.bold),
+                unselectedLabelStyle: const TextStyle(fontSize: 10.5),
                 indicator: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(9),
                 ),
-                labelPadding: EdgeInsets.zero,
                 tabs: const [
                   Tab(text: 'Semua'),
                   Tab(text: 'Peminjaman'),
@@ -80,17 +73,17 @@ class HistoryPage extends StatelessWidget {
             child: TabBarView(
               children: [
                 _HistoryList(
-                  histories: histories,
-                  emptyMessage: 'Belum ada riwayat aktivitas.',
-                ),
+                    histories: histories,
+                    catalog: catalog,
+                    emptyMessage: 'Belum ada riwayat aktivitas.'),
                 _HistoryList(
-                  histories: borrowing,
-                  emptyMessage: 'Belum ada riwayat peminjaman.',
-                ),
+                    histories: borrow,
+                    catalog: catalog,
+                    emptyMessage: 'Belum ada riwayat peminjaman.'),
                 _HistoryList(
-                  histories: returning,
-                  emptyMessage: 'Belum ada riwayat pengembalian.',
-                ),
+                    histories: returning,
+                    catalog: catalog,
+                    emptyMessage: 'Belum ada riwayat pengembalian.'),
                 const _SuspendHistoryTab(),
               ],
             ),
@@ -103,12 +96,185 @@ class HistoryPage extends StatelessWidget {
 
 class _HistoryList extends StatelessWidget {
   final List<LoanHistory> histories;
+  final List<Book> catalog;
   final String emptyMessage;
 
   const _HistoryList({
     required this.histories,
+    required this.catalog,
     required this.emptyMessage,
   });
+
+  Book _book(LoanHistory entry) {
+    for (final book in catalog) {
+      if (book.id == entry.book.id) return book;
+    }
+    return entry.book;
+  }
+
+  String _displayStatus(String status) {
+    switch (status.toLowerCase()) {
+      case 'menunggu persetujuan':
+        return 'Diajukan';
+      case 'menunggu verifikasi pengembalian':
+        return 'Dalam Pemeriksaan';
+      case 'dikembalikan':
+        return 'Selesai';
+      default:
+        return status;
+    }
+  }
+
+  String _activityLabel(LoanHistory entry) {
+    final activity = entry.activity.toLowerCase();
+    final status = entry.status.toLowerCase();
+    if (activity.contains('pembatalan')) return 'Pembatalan peminjaman';
+    if (activity.contains('pengembalian')) return 'Pengembalian buku';
+    if (status.contains('ditolak')) return 'Pengajuan peminjaman ditolak';
+    if (status.contains('menunggu')) return 'Pengajuan peminjaman';
+    if (status.contains('disetujui')) return 'Peminjaman disetujui';
+    return entry.activity;
+  }
+
+  bool _isRedundantMessage(String value) {
+    final normalized = value.trim().toLowerCase();
+    if (normalized.isEmpty) return true;
+    final generatedStart = normalized.startsWith('pengajuan peminjaman buku ') ||
+        normalized.startsWith('pengajuan pengembalian buku ') ||
+        normalized.startsWith('pembatalan peminjaman buku ') ||
+        normalized.startsWith('pengembalian buku ');
+    final generatedEnd = normalized.contains('telah dikirim') ||
+        normalized.contains('telah dibatalkan') ||
+        normalized.contains('telah diajukan');
+    return generatedStart && generatedEnd;
+  }
+
+  Color _statusColor(String label) {
+    switch (label) {
+      case 'Ditolak':
+      case 'Dibatalkan':
+      case 'Aktif':
+        return const Color(0xFFAD3B39);
+      case 'Disetujui':
+      case 'Selesai':
+        return navy;
+      case 'Dalam Pemeriksaan':
+        return const Color(0xFF466B96);
+      default:
+        return const Color(0xFF9F763E);
+    }
+  }
+
+  Widget _badge(String label) {
+    final color = _statusColor(label);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Text(label,
+          style: TextStyle(
+              fontSize: 11, fontWeight: FontWeight.w600, color: color)),
+    );
+  }
+
+  Widget _detailRow(String label, String value) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label,
+            style: const TextStyle(
+                fontSize: 11, color: Colors.black54)),
+        const SizedBox(height: 3),
+        Text(value, style: const TextStyle(fontSize: 13)),
+      ],
+    ),
+  );
+
+  void _openDetail(BuildContext context, LoanHistory entry) {
+    final book = _book(entry);
+    final status = _displayStatus(entry.status);
+    final isReturn =
+    entry.activity.toLowerCase().contains('pengembalian');
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Detail Riwayat'),
+        content: SizedBox(
+          width: 440,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    BookCover(book: book, width: 60, height: 82),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(book.title,
+                              style: const TextStyle(
+                                color: navy,
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              )),
+                          const SizedBox(height: 4),
+                          Text(book.author.isEmpty
+                              ? 'Penulis tidak tersedia'
+                              : book.author,
+                              style: const TextStyle(fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                _detailRow('Aktivitas', _activityLabel(entry)),
+                _detailRow('Status', status),
+                _detailRow('Tanggal', entry.date),
+                if (isReturn && entry.condition != null &&
+                    entry.condition!.trim().isNotEmpty)
+                  _detailRow('Kondisi saat dikembalikan', entry.condition!),
+                if (entry.notes != null &&
+                    !_isRedundantMessage(entry.notes!) &&
+                    entry.notes!.trim().toLowerCase() !=
+                        entry.activity.trim().toLowerCase() &&
+                    entry.notes!.trim().toLowerCase() !=
+                        status.trim().toLowerCase())
+                  _detailRow(
+                      status == 'Ditolak'
+                          ? 'Alasan penolakan'
+                          : isReturn
+                          ? 'Catatan kondisi buku'
+                          : 'Catatan petugas',
+                      entry.notes!.trim()),
+                if (entry.photoPath != null &&
+                    entry.photoPath!.trim().isNotEmpty)
+                  _detailRow('Bukti foto', entry.photoPath!),
+                if (entry.fineLoanId != null)
+                  _FineStatus(
+                    loanId: entry.fineLoanId!,
+                    reason: entry.fineReason,
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Tutup'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -119,24 +285,10 @@ class _HistoryList extends StatelessWidget {
           Card(
             color: Colors.white,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
+                borderRadius: BorderRadius.circular(16)),
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: Column(
-                children: [
-                  const Icon(Icons.history, color: accent, size: 36),
-                  const SizedBox(height: 10),
-                  Text(
-                    emptyMessage,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: Colors.black54,
-                    ),
-                  ),
-                ],
-              ),
+              child: Text(emptyMessage, textAlign: TextAlign.center),
             ),
           ),
         ],
@@ -148,116 +300,72 @@ class _HistoryList extends StatelessWidget {
       itemCount: histories.length,
       separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
-        final history = histories[index];
+        final entry = histories[index];
         final isReturn =
-        history.activity.toLowerCase().contains('pengembalian');
-        final isCanceled =
-        history.activity.toLowerCase().contains('pembatalan');
-        final icon = isReturn
-            ? Icons.assignment_return_outlined
-            : isCanceled
-            ? Icons.cancel_outlined
-            : Icons.menu_book_outlined;
-
-        final status = history.status.toLowerCase();
-        final Color statusColor;
-        if (status.contains('ditolak') || status.contains('dibatalkan')) {
-          statusColor = Colors.red.shade700;
-        } else if (status.contains('selesai') ||
-            status.contains('disetujui') ||
-            status.contains('dikembalikan')) {
-          statusColor = navy;
-        } else {
-          statusColor = accent;
-        }
+        entry.activity.toLowerCase().contains('pengembalian');
+        final isCancelled =
+        entry.activity.toLowerCase().contains('pembatalan');
+        final status = _displayStatus(entry.status);
+        final book = _book(entry);
 
         return Card(
           margin: EdgeInsets.zero,
           color: Colors.white,
           shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16)),
+          child: InkWell(
             borderRadius: BorderRadius.circular(16),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: pale,
-                    borderRadius: BorderRadius.circular(12),
+            onTap: () => _openDetail(context, entry),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: pale,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      isReturn
+                          ? Icons.assignment_return_outlined
+                          : isCancelled
+                          ? Icons.cancel_outlined
+                          : Icons.menu_book_outlined,
+                      color: navy,
+                      size: 23,
+                    ),
                   ),
-                  child: Icon(icon, color: navy, size: 23),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        history.book.title,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                          color: navy,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        history.activity,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: accent,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        'Status: ${history.status}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: statusColor,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        history.date,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.grey,
-                        ),
-                      ),
-                      if (history.fineLoanId case final loanId?)
-                        _FineStatus(
-                            key: ValueKey(loanId),
-                            loanId: loanId,
-                            reason: history.fineReason),
-                      if (history.condition != null) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                            'Kondisi buku saat dikembalikan: ${history.condition}',
-                            style: const TextStyle(fontSize: 12, color: navy)),
-                      ],
-                      if (history.notes != null &&
-                          history.notes!.trim().isNotEmpty) ...[
-                        const SizedBox(height: 3),
-                        Text('Keterangan: ${history.notes}',
-                            style: const TextStyle(fontSize: 12)),
-                      ],
-                      if (history.photoPath != null &&
-                          history.photoPath!.isNotEmpty) ...[
-                        const SizedBox(height: 3),
-                        Text(
-                            'Foto terlampir: ${history.photoPath!.split('/').last}',
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_activityLabel(entry),
                             style: const TextStyle(
-                                fontSize: 11, color: Colors.grey)),
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: navy)),
+                        const SizedBox(height: 4),
+                        Text(book.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12)),
+                        const SizedBox(height: 7),
+                        _badge(status),
+                        const SizedBox(height: 6),
+                        Text(entry.date,
+                            style: const TextStyle(
+                                fontSize: 11, color: Colors.black54)),
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                  const Icon(Icons.chevron_right,
+                      size: 20, color: Colors.black45),
+                ],
+              ),
             ),
           ),
         );
@@ -308,9 +416,6 @@ class _FineStatusState extends State<_FineStatus> {
   }
 }
 
-
-/// Riwayat suspend diambil langsung dari koleksi pelanggaran Firestore.
-/// Tidak memakai LocalLibraryStore maupun model dari ZIP lain.
 class _SuspendHistoryTab extends StatelessWidget {
   const _SuspendHistoryTab();
 
