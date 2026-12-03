@@ -13,6 +13,7 @@ class Book {
   final String condition;
   final Uint8List? coverBytes;
   int stock;
+  final int likeCount;
 
   Book({
     required this.id,
@@ -26,6 +27,7 @@ class Book {
     required this.publisher,
     required this.description,
     this.condition = 'Baik',
+    this.likeCount = 0,
     this.coverBytes,
   });
 }

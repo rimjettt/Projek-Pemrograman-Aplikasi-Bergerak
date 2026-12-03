@@ -36,6 +36,11 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final results = _filterBooks(books, searchQuery);
+    final recommendedBooks = [...books]
+      ..sort((a, b) {
+        final byLikes = b.likeCount.compareTo(a.likeCount);
+        return byLikes == 0 ? a.title.compareTo(b.title) : byLikes;
+      });
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -138,7 +143,7 @@ class HomePage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          ...books.take(3).map(
+          ...recommendedBooks.take(3).map(
                 (book) => BookCard(
               book: book,
               onTap: () => onSelectBook(book),

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../core/book_categories.dart';
 import '../../data/book_repository.dart';
 import '../../models/book.dart';
 import '../core/constants/app_colors.dart';
@@ -20,19 +21,7 @@ class CatalogPage extends StatefulWidget {
 }
 
 class _CatalogPageState extends State<CatalogPage> {
-  static const List<String> _categories = [
-    'Semua kategori',
-    'Novel',
-    'Pengembangan Diri',
-    'Pendidikan',
-    'Sejarah',
-    'Sains',
-    'Pemrograman',
-    'Rekayasa Perangkat Lunak',
-    'Algoritma',
-    'Basis Data',
-    'UI/UX',
-  ];
+  static const _categories = ['Semua kategori', ...bookCategories];
 
   final TextEditingController _searchController = TextEditingController();
 
@@ -50,7 +39,7 @@ class _CatalogPageState extends State<CatalogPage> {
           book.isbn.toLowerCase().contains(query);
 
       final matchesCategory = _selectedCategory == _categories.first ||
-          book.category == _selectedCategory;
+          canonicalBookCategory(book.category) == _selectedCategory;
 
       return matchesQuery && matchesCategory;
     }).toList();
@@ -355,19 +344,6 @@ class _BookFormDialog extends StatefulWidget {
 }
 
 class _BookFormDialogState extends State<_BookFormDialog> {
-  static const List<String> _categories = [
-    'Novel',
-    'Pengembangan Diri',
-    'Pendidikan',
-    'Sejarah',
-    'Sains',
-    'Pemrograman',
-    'Rekayasa Perangkat Lunak',
-    'Algoritma',
-    'Basis Data',
-    'UI/UX',
-  ];
-
   static const List<String> _conditions = [
     'Baik',
     'Rusak Ringan',
@@ -407,7 +383,9 @@ class _BookFormDialogState extends State<_BookFormDialog> {
     _descriptionController =
         TextEditingController(text: book?.description ?? '');
 
-    _category = book?.category ?? _categories.first;
+    _category = book == null
+        ? bookCategories.first
+        : canonicalBookCategory(book.category);
     _condition = book?.condition ?? _conditions.first;
     _coverBytes = book?.coverBytes;
   }
@@ -612,7 +590,7 @@ class _BookFormDialogState extends State<_BookFormDialog> {
                   value: _category,
                   hintText: 'Pilih kategori buku',
                   items: [
-                    for (final category in {..._categories, _category})
+                    for (final category in {...bookCategories, _category})
                       DropdownMenuItem(
                         value: category,
                         child: Text(category),

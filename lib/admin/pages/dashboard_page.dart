@@ -64,14 +64,30 @@ class _DashboardPageState extends State<DashboardPage> {
               const SizedBox(height: 24),
               StreamBuilder<Map<String, ViolationVerification>>(
                 stream: _verifications,
-                builder: (context, snapshot) => _FineActivityChartCard(
-                  totals: monthlyFineTotals(
-                    snapshot.data?.values ?? const [],
-                    DateTime.now().year,
-                  ),
-                  loading: !snapshot.hasData && !snapshot.hasError,
-                  failed: snapshot.hasError,
-                ),
+                builder: (context, snapshot) {
+                  final verifications = snapshot.data ?? const {};
+                  final loading = !snapshot.hasData && !snapshot.hasError;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _FineActivityChartCard(
+                        totals: monthlyFineTotals(
+                          verifications.values,
+                          DateTime.now().year,
+                        ),
+                        loading: loading,
+                        failed: snapshot.hasError,
+                      ),
+                      const SizedBox(height: 24),
+                      _FineRankingCard(
+                        records: records,
+                        verifications: verifications,
+                        loading: loading,
+                        failed: snapshot.hasError,
+                      ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 24),
               _ActivityChartCard(records: records),
@@ -156,6 +172,111 @@ class _DashboardPageState extends State<DashboardPage> {
           iconColor: Color(0xFFB77C32),
         ),
       ],
+    );
+  }
+}
+
+class _FineRankingCard extends StatelessWidget {
+  const _FineRankingCard({
+    required this.records,
+    required this.verifications,
+    required this.loading,
+    required this.failed,
+  });
+
+  final List<LoanRecord> records;
+  final Map<String, ViolationVerification> verifications;
+  final bool loading;
+  final bool failed;
+
+  @override
+  Widget build(BuildContext context) {
+    final totals = <String, ({String name, int amount})>{};
+    for (final loan in records) {
+      final verification = verifications[loan.id];
+      final amount = verification?.fineAmount ?? 0;
+      if (verification?.verifiedAt == null || amount <= 0) continue;
+
+      final uid = loan.uid;
+      final previous = totals[uid];
+      final name = loan.borrower.trim();
+      totals[uid] = (
+        name: previous?.name ?? (name.isEmpty ? 'Mahasiswa' : name),
+        amount: (previous?.amount ?? 0) + amount,
+      );
+    }
+
+    final ranking = totals.values.toList()
+      ..sort((a, b) {
+        final byAmount = b.amount.compareTo(a.amount);
+        return byAmount == 0 ? a.name.compareTo(b.name) : byAmount;
+      });
+    final topStudents = ranking.take(5).toList();
+    final message = failed
+        ? 'Peringkat denda gagal dimuat.'
+        : loading
+            ? 'Memuat peringkat denda…'
+            : 'Belum ada denda mahasiswa yang terverifikasi.';
+    final theme = Theme.of(context);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 22, 24, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Peringkat Denda Mahasiswa',
+              style: theme.textTheme.titleLarge?.copyWith(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '5 mahasiswa dengan total denda terverifikasi tertinggi sepanjang waktu',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (failed || loading || topStudents.isEmpty)
+              Text(message)
+            else
+              for (final (index, student) in topStudents.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: 12,
+                        runSpacing: 4,
+                        children: [
+                          Text('${index + 1}. ${student.name}'),
+                          Text(
+                            formatRupiah(student.amount),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ExcludeSemantics(
+                        child: LinearProgressIndicator(
+                          value: student.amount / topStudents.first.amount,
+                          minHeight: 10,
+                          borderRadius: BorderRadius.circular(5),
+                          color: AppColors.navy,
+                          backgroundColor: AppColors.pale,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+          ],
+        ),
+      ),
     );
   }
 }

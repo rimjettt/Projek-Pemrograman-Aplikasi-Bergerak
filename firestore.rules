@@ -32,13 +32,44 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    match /pengguna/{uid}/favorit/{bookId} {
-      allow read, delete: if isLoggedIn() && uid == request.auth.uid;
-      allow create: if isLoggedIn() && uid == request.auth.uid
-        && exists(/databases/$(database)/documents/buku/$(bookId))
-        && request.resource.data.keys().hasOnly(['createdAt'])
-        && request.resource.data.createdAt == request.time;
+    function bookPath(bookId) {
+      return /databases/$(database)/documents/buku/$(bookId);
     }
+
+    function favoritePath(uid, bookId) {
+      return /databases/$(database)/documents/pengguna/$(uid)/favorit/$(bookId);
+    }
+
+    function bookLikeDelta(bookId, delta) {
+      let book = bookPath(bookId);
+      return exists(book)
+        && getAfter(book).data.likeCount == get(book).data.get('likeCount', 0) + delta;
+    }
+
+    match /pengguna/{uid}/favorit/{bookId} {
+      allow read: if isLoggedIn() && uid == request.auth.uid;
+      allow create: if isLoggedIn() && uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['createdAt', 'counted'])
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.counted == true
+        && bookLikeDelta(bookId, 1);
+      allow delete: if isLoggedIn() && uid == request.auth.uid
+        && (resource.data.get('counted', false) == false
+          || !exists(bookPath(bookId)) || bookLikeDelta(bookId, -1));
+    }
+
+    function validLikeUpdate(bookId) {
+      let favorite = favoritePath(request.auth.uid, bookId);
+      let before = resource.data.get('likeCount', 0);
+      let after = request.resource.data.likeCount;
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount'])
+        && after is int && after >= 0
+        && ((!exists(favorite) && existsAfter(favorite)
+            && getAfter(favorite).data.counted == true && after == before + 1)
+          || (exists(favorite) && get(favorite).data.get('counted', false) == true
+            && !existsAfter(favorite) && after == before - 1));
+    }
+
 
     match /buku/{bookId} {
       allow read: if isLoggedIn();
@@ -48,6 +79,7 @@ service cloud.firestore {
         && request.resource.data.category is string
         && request.resource.data.stock is int
         && request.resource.data.stock >= 0;
+      allow update: if isLoggedIn() && validLikeUpdate(bookId);
       allow delete: if isAdmin() && resource.data.get('activeLoans', 0) == 0;
     }
 

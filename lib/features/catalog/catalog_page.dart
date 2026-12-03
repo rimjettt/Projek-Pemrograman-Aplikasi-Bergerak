@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/app_colors.dart';
+import '../../core/book_categories.dart';
 import '../../models/book.dart';
 import '../../widgets/book_cover.dart';
 
@@ -31,24 +32,13 @@ class CatalogPage extends StatefulWidget {
 class _CatalogPageState extends State<CatalogPage> {
   static const double _maxContentWidth = 1240;
 
-  static const List<String> _baseCategories = [
+  static const _categories = [
     'Untuk Anda',
     'Semua buku',
     'Tersedia',
     'Favorit',
-    'Teknologi & Pemrograman',
-    'UI/UX Design',
-    'Algoritma',
-    'Basis Data',
-    'Jaringan',
-    'Rantai Pasok',
+    ...bookCategories,
   ];
-
-  List<String> get _categories => {
-        ..._baseCategories,
-        ...widget.books.map((book) => book.category),
-      }.toList();
-
   String selectedCategory = 'Untuk Anda';
   late final _favorites = FirebaseFirestore.instance
       .collection('pengguna')
@@ -77,19 +67,7 @@ class _CatalogPageState extends State<CatalogPage> {
     super.dispose();
   }
 
-  bool _isUiUx(Book book) {
-    final value = '${book.category} ${book.title}'.toLowerCase();
-    return value.contains('ui/ux') ||
-        value.contains('ui ux') ||
-        value.contains('design') ||
-        value.contains('desain') ||
-        value.contains('usability');
-  }
-
   bool _matchesCategory(Book book, String category) {
-    final value =
-        '${book.category} ${book.title} ${book.description}'.toLowerCase();
-
     switch (category) {
       case 'Untuk Anda':
       case 'Semua buku':
@@ -98,27 +76,8 @@ class _CatalogPageState extends State<CatalogPage> {
         return _likedByCurrentUser.contains(book.id);
       case 'Tersedia':
         return book.stock > 0;
-      case 'Teknologi & Pemrograman':
-        return book.category.toLowerCase().trim() == 'pemrograman';
-      case 'UI/UX Design':
-        return _isUiUx(book);
-      case 'Algoritma':
-        return value.contains('algoritma');
-      case 'Basis Data':
-        return value.contains('basis data') ||
-            value.contains('database') ||
-            value.contains('sql');
-      case 'Jaringan':
-        return value.contains('jaringan') ||
-            value.contains('network') ||
-            value.contains('tcp') ||
-            value.contains('internet');
-      case 'Rantai Pasok':
-        return value.contains('rantai pasok') ||
-            value.contains('supply chain') ||
-            value.contains('logistik');
       default:
-        return book.category.toLowerCase() == category.toLowerCase();
+        return canonicalBookCategory(book.category) == category;
     }
   }
 
@@ -153,13 +112,29 @@ class _CatalogPageState extends State<CatalogPage> {
 
   Future<void> _toggleLike(Book book) async {
     if (!_savingFavorites.add(book.id)) return;
+    final db = FirebaseFirestore.instance;
     final reference = _favorites.doc(book.id);
+    final bookReference = db.collection('buku').doc(book.id);
     try {
-      if (_likedByCurrentUser.contains(book.id)) {
-        await reference.delete();
-      } else {
-        await reference.set({'createdAt': FieldValue.serverTimestamp()});
-      }
+      await db.runTransaction((transaction) async {
+        final favorite = await transaction.get(reference);
+        final bookDocument = await transaction.get(bookReference);
+        if (!bookDocument.exists) throw StateError('Buku sudah dihapus.');
+        final count = bookDocument.data()?['likeCount'] as int? ?? 0;
+
+        if (favorite.exists) {
+          transaction.delete(reference);
+          if (favorite.data()?['counted'] == true) {
+            transaction.update(bookReference, {'likeCount': count - 1});
+          }
+        } else {
+          transaction.set(reference, {
+            'createdAt': FieldValue.serverTimestamp(),
+            'counted': true,
+          });
+          transaction.update(bookReference, {'likeCount': count + 1});
+        }
+      });
     } catch (_) {
       if (mounted) _showFavoriteError();
     } finally {
@@ -264,7 +239,7 @@ class _CatalogPageState extends State<CatalogPage> {
   }
 
   Widget _buildCategoryTabs() {
-    final categories = _categories;
+    const categories = _categories;
     return ListView.separated(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       scrollDirection: Axis.horizontal,
@@ -495,16 +470,31 @@ class _BookShelfTile extends StatelessWidget {
                 right: 6,
                 child: Material(
                   color: Colors.white.withValues(alpha: 0.5),
-                  shape: const CircleBorder(),
+                  shape: const StadiumBorder(),
                   child: InkWell(
                     onTap: onLike,
-                    customBorder: const CircleBorder(),
+                    customBorder: const StadiumBorder(),
                     child: Padding(
                       padding: EdgeInsets.all(compact ? 6 : 7),
-                      child: Icon(
-                        liked ? Icons.favorite : Icons.favorite_border,
-                        size: compact ? 17 : 19,
-                        color: liked ? Colors.redAccent : navy,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            liked ? Icons.favorite : Icons.favorite_border,
+                            size: compact ? 17 : 19,
+                            color: liked ? Colors.redAccent : navy,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${book.likeCount}',
+                            semanticsLabel: '${book.likeCount} suka',
+                            style: TextStyle(
+                              color: navy,
+                              fontSize: detailFontSize,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

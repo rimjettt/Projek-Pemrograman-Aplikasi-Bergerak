@@ -16,6 +16,7 @@ class BookRepository {
           author: data['author'] as String,
           category: data['category'] as String,
           stock: data['stock'] as int,
+          likeCount: data['likeCount'] as int? ?? 0,
           condition: data['condition'] as String? ?? 'Baik',
           year: data['year'] as String? ?? '',
           publisher: data['publisher'] as String? ?? '',

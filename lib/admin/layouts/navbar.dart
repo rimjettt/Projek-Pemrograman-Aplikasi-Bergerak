@@ -246,18 +246,11 @@ class _Brand extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            color: AppColors.pale,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: const Icon(
-            Icons.menu_book_rounded,
-            color: AppColors.navy,
-            size: 23,
-          ),
+        Image.asset(
+          'assets/images/logo_pustakaku.png',
+          width: 65,
+          height: 42,
+          fit: BoxFit.contain,
         ),
         const SizedBox(width: 10),
         Text(
