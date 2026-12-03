@@ -21,73 +21,90 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  bool editing = false;
   bool saving = false;
+  bool editing = false;
   late final TextEditingController nameController;
   late final TextEditingController nimController;
-  late final TextEditingController emailController;
+  late String displayedName;
+  late String displayedNim;
+  final formKey = GlobalKey<FormState>();
 
   @override
   void initState() {
     super.initState();
-    nameController = TextEditingController(text: widget.profile.name);
-    nimController = TextEditingController(text: widget.profile.nim);
-    emailController = TextEditingController(text: widget.profile.email);
+    displayedName = widget.profile.name;
+    displayedNim = widget.profile.nim;
+    nameController = TextEditingController(text: displayedName);
+    nimController = TextEditingController(text: displayedNim);
   }
 
   @override
   void didUpdateWidget(covariant ProfilePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.profile != widget.profile && !editing) {
-      _restoreFields();
+    if (!editing) {
+      displayedName = widget.profile.name;
+      displayedNim = widget.profile.nim;
+      nameController.text = displayedName;
+      nimController.text = displayedNim;
     }
-  }
-
-  void _restoreFields() {
-    nameController.text = widget.profile.name;
-    nimController.text = widget.profile.nim;
-    emailController.text = widget.profile.email;
   }
 
   @override
   void dispose() {
     nameController.dispose();
     nimController.dispose();
-    emailController.dispose();
     super.dispose();
   }
 
+  String _initials(String name) {
+    final parts = name.trim().split(RegExp(r'\s+'))
+      ..removeWhere((part) => part.isEmpty);
+    if (parts.isEmpty) return 'U';
+    if (parts.length == 1) {
+      final word = parts.first;
+      return word.substring(0, word.length >= 2 ? 2 : 1).toUpperCase();
+    }
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+
+  void _startEditing() {
+    nameController.text = displayedName;
+    nimController.text = displayedNim;
+    setState(() => editing = true);
+  }
+
+  void _cancelEditing() {
+    nameController.text = displayedName;
+    nimController.text = displayedNim;
+    setState(() => editing = false);
+  }
+
   Future<void> _saveProfile() async {
-    if (saving) return;
-    final name = nameController.text.trim();
-    final nim = nimController.text.trim();
-    final email = emailController.text.trim();
-    String? error;
-    if (name.isEmpty) {
-      error = 'Nama lengkap wajib diisi.';
-    } else if (nim.isEmpty || !RegExp(r'^\d+$').hasMatch(nim)) {
-      error = 'NIM harus berisi angka dan tidak boleh kosong.';
-    } else if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)) {
-      error = 'Masukkan alamat email yang valid.';
-    }
-    if (error != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
-      return;
-    }
+    if (!(formKey.currentState?.validate() ?? false)) return;
+
+    final updatedProfile = StudentProfile(
+      name: nameController.text.trim(),
+      nim: nimController.text.trim(),
+      email: widget.profile.email,
+    );
+
     setState(() => saving = true);
     try {
-      await widget.onSave(StudentProfile(name: name, nim: nim, email: email));
+      await widget.onSave(updatedProfile);
       if (!mounted) return;
-      setState(() => editing = false);
+      setState(() {
+        displayedName = updatedProfile.name;
+        displayedNim = updatedProfile.nim;
+        editing = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Profil berhasil diperbarui.')),
       );
     } catch (_) {
-      if (mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Profil gagal diperbarui.')),
-        );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profil gagal diperbarui.')),
+      );
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -104,7 +121,7 @@ class _ProfilePageState extends State<ProfilePage> {
             onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('Batal'),
           ),
-          TextButton(
+          FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('Ya, Keluar'),
           ),
@@ -119,167 +136,274 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 700;
-        final horizontalPadding = constraints.maxWidth < 360 ? 14.0 : 24.0;
-        return ListView(
-          padding: EdgeInsets.symmetric(
-            horizontal: horizontalPadding,
-            vertical: wide ? 32 : 24,
+        final width = constraints.maxWidth;
+        final wide = width >= 700;
+        final compact = width < 360;
+        final horizontalPadding = compact ? 14.0 : (wide ? 32.0 : 24.0);
+
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            horizontalPadding,
+            wide ? 32 : 24,
+            horizontalPadding,
+            28,
           ),
-          children: [
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 760),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Profil Mahasiswa',
-                      style: TextStyle(
-                        fontSize: wide ? 30 : 26,
-                        fontWeight: FontWeight.bold,
-                        color: navy,
-                      ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Profil Mahasiswa',
+                    style: TextStyle(
+                      fontSize: wide ? 30 : (compact ? 23 : 26),
+                      fontWeight: FontWeight.bold,
+                      color: navy,
                     ),
-                    const SizedBox(height: 22),
-                    Card(
-                      color: Colors.white,
-                      elevation: 2,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
+                  ),
+                  SizedBox(height: wide ? 26 : 22),
+                  Card(
+                    color: Colors.white,
+                    elevation: 2,
+                    shadowColor: Colors.black12,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: wide ? 28 : 22,
+                        vertical: wide ? 34 : 26,
                       ),
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: wide ? 30 : 24,
-                        ),
-                        child: Column(
-                          children: [
-                            const CircleAvatar(
-                              radius: 48,
-                              backgroundColor: pale,
-                              child: Icon(Icons.person, color: navy, size: 52),
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              widget.profile.name.isEmpty
-                                  ? 'Nama Mahasiswa'
-                                  : widget.profile.name,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                                color: navy,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Column(
+                            children: [
+                              CircleAvatar(
+                                radius: wide ? 58 : 52,
+                                backgroundColor: pale,
+                                child: Text(
+                                  _initials(displayedName),
+                                  style: TextStyle(
+                                    color: navy,
+                                    fontSize: wide ? 30 : 27,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 1,
+                                  ),
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 4),
-                            const Text(
-                              'Akun mahasiswa',
-                              style:
-                                  TextStyle(color: Colors.grey, fontSize: 15),
-                            ),
+                              const SizedBox(height: 16),
+                              Text(
+                                displayedName.isEmpty
+                                    ? 'Nama Mahasiswa'
+                                    : displayedName,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: wide ? 24 : 22,
+                                  fontWeight: FontWeight.bold,
+                                  color: navy,
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              const Text(
+                                'Akun mahasiswa',
+                                style: TextStyle(
+                                  color: Colors.grey,
+                                  fontSize: 15,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (!editing) ...[
+                            const SizedBox(height: 26),
+                            const Divider(height: 1, color: Color(0xFFE9E6DC)),
+                            const SizedBox(height: 18),
+                            _profileInfo('Nama lengkap', displayedName),
+                            const SizedBox(height: 16),
+                            const Divider(height: 1, color: Color(0xFFE9E6DC)),
+                            const SizedBox(height: 16),
+                            _profileInfo('NIM', displayedNim),
+                            const SizedBox(height: 16),
+                            const Divider(height: 1, color: Color(0xFFE9E6DC)),
+                            const SizedBox(height: 16),
+                            _profileInfo('Email', widget.profile.email),
                           ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    // Mode normal tetap menampilkan kotak outline statis.
-                    // Mode edit menggunakan TextField yang benar-benar bisa diubah.
-                    if (editing) ...[
-                      _profileField('Nama lengkap', nameController),
-                      const SizedBox(height: 14),
-                      _profileField(
-                        'NIM',
-                        nimController,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly
                         ],
                       ),
-                      const SizedBox(height: 14),
-                      _profileField(
-                        'Email',
-                        emailController,
-                        keyboardType: TextInputType.emailAddress,
+                    ),
+                  ),
+                  if (editing) ...[
+                    const SizedBox(height: 20),
+                    Form(
+                      key: formKey,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _editableProfileField(
+                            'Nama lengkap',
+                            nameController,
+                            validator: (value) =>
+                            value == null || value.trim().isEmpty
+                                ? 'Nama lengkap wajib diisi.'
+                                : null,
+                          ),
+                          const SizedBox(height: 14),
+                          _editableProfileField(
+                            'NIM',
+                            nimController,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
+                            validator: (value) =>
+                            value == null || value.trim().isEmpty
+                                ? 'NIM wajib diisi.'
+                                : null,
+                          ),
+                          const SizedBox(height: 14),
+                          _readOnlyEmailField(widget.profile.email),
+                        ],
                       ),
-                    ] else ...[
-                      _profileInfo('Nama lengkap', widget.profile.name),
-                      const SizedBox(height: 14),
-                      _profileInfo('NIM', widget.profile.nim),
-                      const SizedBox(height: 14),
-                      _profileInfo('Email', widget.profile.email),
-                    ],
-                    const SizedBox(height: 24),
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  if (editing) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: saving ? null : _cancelEditing,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: navy,
+                              side: const BorderSide(color: navy),
+                              minimumSize: const Size.fromHeight(52),
+                              shape: const StadiumBorder(),
+                            ),
+                            child: const Text('Batal'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: saving ? null : _saveProfile,
+                            icon: saving
+                                ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                                : const Icon(Icons.save_outlined),
+                            label: Text(saving ? 'Menyimpan...' : 'Simpan'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: navy,
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size.fromHeight(52),
+                              shape: const StadiumBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ] else
                     SizedBox(
-                      height: 52,
+                      height: 54,
                       child: FilledButton.icon(
-                        onPressed: editing
-                            ? _saveProfile
-                            : () => setState(() {
-                                  _restoreFields();
-                                  editing = true;
-                                }),
-                        icon: Icon(editing
-                            ? Icons.save_outlined
-                            : Icons.edit_outlined),
-                        label:
-                            Text(editing ? 'Simpan Perubahan' : 'Edit Profil'),
+                        onPressed: _startEditing,
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('Edit Profil'),
                         style: FilledButton.styleFrom(
                           backgroundColor: navy,
                           foregroundColor: Colors.white,
                           shape: const StadiumBorder(),
+                          textStyle: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ),
-                    if (editing) ...[
-                      const SizedBox(height: 10),
-                      SizedBox(
-                        height: 48,
-                        child: OutlinedButton(
-                          onPressed: () => setState(() {
-                            _restoreFields();
-                            editing = false;
-                          }),
-                          child: const Text('Batal'),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 18),
-                    const Text(
-                      'Pastikan data profil yang tersimpan sudah sesuai dengan identitas Anda.',
-                      style: TextStyle(color: Colors.grey, fontSize: 13),
+                  const SizedBox(height: 18),
+                  const Text(
+                    'Pastikan data profil yang tersimpan sudah sesuai dengan identitas Anda.',
+                    textAlign: TextAlign.start,
+                    style: TextStyle(
+                      color: Colors.grey,
+                      fontSize: 13,
+                      height: 1.5,
                     ),
-                    const SizedBox(height: 24),
-                    SizedBox(
-                      height: 52,
-                      child: OutlinedButton.icon(
-                        onPressed: _confirmLogout,
-                        icon: const Icon(Icons.logout),
-                        label: const Text('Logout'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: navy,
-                          side: const BorderSide(color: navy),
-                          shape: const StadiumBorder(),
-                        ),
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    height: 50,
+                    child: OutlinedButton.icon(
+                      onPressed: _confirmLogout,
+                      icon: const Icon(Icons.logout),
+                      label: const Text('Logout'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: navy,
+                        side: const BorderSide(color: navy),
+                        shape: const StadiumBorder(),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
         );
       },
     );
   }
 
-  Widget _profileInfo(String label, String value) {
-
-    return InputDecorator(
-      isEmpty: false,
+  Widget _editableProfileField(
+      String label,
+      TextEditingController controller, {
+        TextInputType? keyboardType,
+        List<TextInputFormatter>? inputFormatters,
+        String? Function(String?)? validator,
+      }) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: keyboardType,
+      inputFormatters: inputFormatters,
+      validator: validator,
+      textCapitalization: label == 'Nama lengkap'
+          ? TextCapitalization.words
+          : TextCapitalization.none,
       decoration: InputDecoration(
         labelText: label,
-        floatingLabelBehavior: FloatingLabelBehavior.always,
+        filled: true,
+        fillColor: const Color(0xFFFFFCF6),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 16,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFF77776F)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFFB8B5AA)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: navy, width: 1.6),
+        ),
+      ),
+    );
+  }
+
+  Widget _readOnlyEmailField(String email) {
+    return TextFormField(
+      initialValue: email,
+      readOnly: true,
+      decoration: InputDecoration(
+        labelText: 'Email',
         filled: true,
         fillColor: const Color(0xFFFFFCF6),
         contentPadding: const EdgeInsets.symmetric(
@@ -287,67 +411,40 @@ class _ProfilePageState extends State<ProfilePage> {
           vertical: 20,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFF55564F)),
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: Color(0xFF77776F)),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFF55564F)),
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: Color(0xFF77776F)),
         ),
       ),
-      child: SizedBox(
-        width: double.infinity,
-        child: Text(
+    );
+  }
+
+  Widget _profileInfo(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            color: Color(0xFF77776F),
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 6),
+        SelectableText(
           value.isEmpty ? '-' : value,
           style: const TextStyle(
             color: Color(0xFF292A26),
-            fontSize: 17,
-            fontWeight: FontWeight.w400,
+            fontSize: 16,
+            fontWeight: FontWeight.w500,
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _profileField(
-    String label,
-    TextEditingController controller, {
-    TextInputType? keyboardType,
-    List<TextInputFormatter>? inputFormatters,
-  }) {
-    return IgnorePointer(
-
-      ignoring: !editing,
-      child: TextField(
-        controller: controller,
-        readOnly: !editing || controller == emailController,
-        showCursor: editing,
-        enableInteractiveSelection: editing,
-        keyboardType: keyboardType,
-        inputFormatters: inputFormatters,
-        autocorrect: keyboardType != TextInputType.emailAddress,
-        decoration: InputDecoration(
-          labelText: label,
-          filled: true,
-          fillColor: const Color(0xFFFFFCF6),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 20,
-            vertical: 20,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(color: Color(0xFF55564F)),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(color: Color(0xFF55564F)),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(color: navy, width: 2),
-          ),
-        ),
-      ),
+      ],
     );
   }
 }
+
