@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:image_picker/image_picker.dart';
 
 import '../../core/app_colors.dart';
 import '../../models/student_profile.dart';
@@ -27,6 +30,10 @@ class _ProfilePageState extends State<ProfilePage> {
   late final TextEditingController nimController;
   late String displayedName;
   late String displayedNim;
+  String? displayedPhotoBase64;
+  String? editedPhotoBase64;
+  bool pickingPhoto = false;
+  final ImagePicker _imagePicker = ImagePicker();
   final formKey = GlobalKey<FormState>();
 
   @override
@@ -34,6 +41,7 @@ class _ProfilePageState extends State<ProfilePage> {
     super.initState();
     displayedName = widget.profile.name;
     displayedNim = widget.profile.nim;
+    displayedPhotoBase64 = widget.profile.photoBase64;
     nameController = TextEditingController(text: displayedName);
     nimController = TextEditingController(text: displayedNim);
   }
@@ -44,6 +52,7 @@ class _ProfilePageState extends State<ProfilePage> {
     if (!editing) {
       displayedName = widget.profile.name;
       displayedNim = widget.profile.nim;
+      displayedPhotoBase64 = widget.profile.photoBase64;
       nameController.text = displayedName;
       nimController.text = displayedNim;
     }
@@ -70,13 +79,67 @@ class _ProfilePageState extends State<ProfilePage> {
   void _startEditing() {
     nameController.text = displayedName;
     nimController.text = displayedNim;
+    editedPhotoBase64 = displayedPhotoBase64;
     setState(() => editing = true);
   }
 
   void _cancelEditing() {
     nameController.text = displayedName;
     nimController.text = displayedNim;
+    editedPhotoBase64 = displayedPhotoBase64;
     setState(() => editing = false);
+  }
+
+  Future<void> _editPhotoFromAvatar() async {
+    if (saving || pickingPhoto) return;
+    if (!editing) {
+      nameController.text = displayedName;
+      nimController.text = displayedNim;
+      editedPhotoBase64 = displayedPhotoBase64;
+      setState(() => editing = true);
+    }
+    await _pickProfilePhoto();
+  }
+
+  Future<void> _pickProfilePhoto() async {
+    try {
+      setState(() => pickingPhoto = true);
+      final picked = await _imagePicker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 60,
+        maxWidth: 400,
+        maxHeight: 400,
+      );
+      if (picked == null || !mounted) return;
+
+      final bytes = await picked.readAsBytes();
+
+      if (bytes.length > 650 * 1024) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Ukuran foto masih terlalu besar. Pilih foto lain.'),
+          ),
+        );
+        return;
+      }
+      setState(() => editedPhotoBase64 = base64Encode(bytes));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Foto gagal dipilih. Coba lagi.')),
+      );
+    } finally {
+      if (mounted) setState(() => pickingPhoto = false);
+    }
+  }
+
+  Uint8List? _decodePhoto(String? value) {
+    if (value == null || value.isEmpty) return null;
+    try {
+      return base64Decode(value);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _saveProfile() async {
@@ -86,6 +149,7 @@ class _ProfilePageState extends State<ProfilePage> {
       name: nameController.text.trim(),
       nim: nimController.text.trim(),
       email: widget.profile.email,
+      photoBase64: editedPhotoBase64,
     );
 
     setState(() => saving = true);
@@ -95,6 +159,7 @@ class _ProfilePageState extends State<ProfilePage> {
       setState(() {
         displayedName = updatedProfile.name;
         displayedNim = updatedProfile.nim;
+        displayedPhotoBase64 = updatedProfile.photoBase64;
         editing = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -180,18 +245,72 @@ class _ProfilePageState extends State<ProfilePage> {
                         children: [
                           Column(
                             children: [
-                              CircleAvatar(
-                                radius: wide ? 58 : 52,
-                                backgroundColor: pale,
-                                child: Text(
-                                  _initials(displayedName),
-                                  style: TextStyle(
-                                    color: navy,
-                                    fontSize: wide ? 30 : 27,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 1,
+                              Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  CircleAvatar(
+                                    radius: wide ? 58 : 52,
+                                    backgroundColor: pale,
+                                    backgroundImage: _decodePhoto(
+                                      editing ? editedPhotoBase64 : displayedPhotoBase64,
+                                    ) == null
+                                        ? null
+                                        : MemoryImage(
+                                      _decodePhoto(
+                                        editing ? editedPhotoBase64 : displayedPhotoBase64,
+                                      )!,
+                                    ),
+                                    child: _decodePhoto(
+                                      editing ? editedPhotoBase64 : displayedPhotoBase64,
+                                    ) == null
+                                        ? Text(
+                                      _initials(displayedName),
+                                      style: TextStyle(
+                                        color: navy,
+                                        fontSize: wide ? 30 : 27,
+                                        fontWeight: FontWeight.bold,
+                                        letterSpacing: 1,
+                                      ),
+                                    )
+                                        : null,
                                   ),
-                                ),
+                                  Positioned(
+
+                                    right: -5,
+                                    bottom: -2,
+                                    child: Material(
+                                      color: navy,
+                                      shape: const CircleBorder(
+                                        side: BorderSide(
+                                          color: Colors.white,
+                                          width: 2,
+                                        ),
+                                      ),
+                                      elevation: 3,
+                                      child: InkWell(
+                                        customBorder: const CircleBorder(),
+                                        onTap: _editPhotoFromAvatar,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(9),
+                                          child: pickingPhoto
+                                              ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                              : const Icon(
+                                            Icons.edit,
+                                            size: 18,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                               const SizedBox(height: 16),
                               Text(
