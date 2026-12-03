@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/app_colors.dart';
 import '../../data/loan_repository.dart';
 import '../../data/book_repository.dart';
@@ -57,6 +58,20 @@ class _LibraryHomeState extends State<LibraryHome> {
   final List<LoanHistory> histories = [];
   Book? selectedBook;
 
+  final Set<String> _readNoticeIds = <String>{};
+  Set<String> _previousNoticeIds = <String>{};
+  List<_AdminStatusNotice> _currentNotices = <_AdminStatusNotice>[];
+  bool _noticeFeedInitialized = false;
+  bool _readStateLoaded = false;
+  bool _notificationSheetOpen = false;
+  OverlayEntry? _statusBanner;
+  Timer? _statusBannerTimer;
+  late final Future<void> _readStateFuture;
+  late final String _notificationUid;
+
+  bool get _hasUnreadNotice => _readStateLoaded &&
+      _currentNotices.any((notice) => !_readNoticeIds.contains(notice.id));
+
   late final TextEditingController homeSearchController;
   late final TextEditingController catalogSearchController;
 
@@ -67,6 +82,8 @@ class _LibraryHomeState extends State<LibraryHome> {
     catalogSearchController = TextEditingController();
 
     final uid = FirebaseAuth.instance.currentUser!.uid;
+    _notificationUid = uid;
+    _readStateFuture = _loadReadState(uid);
     _suspendSubscription = FirebaseFirestore.instance
         .collection('pengguna')
         .doc(uid)
@@ -120,6 +137,10 @@ class _LibraryHomeState extends State<LibraryHome> {
     unawaited(_catalogSubscription.cancel());
     unawaited(_loanSubscription.cancel());
     unawaited(_suspendSubscription.cancel());
+    _statusBannerTimer?.cancel();
+    _statusBanner?.remove();
+    _statusBanner?.dispose();
+    _statusBanner = null;
     homeSearchController.dispose();
     catalogSearchController.dispose();
     super.dispose();
@@ -141,15 +162,137 @@ class _LibraryHomeState extends State<LibraryHome> {
     );
   }
 
-  DateTime? _parseDate(String value) {
-    final parts = value.split('/');
-    if (parts.length != 3) return null;
-    return DateTime(int.tryParse(parts[2]) ?? 0, int.tryParse(parts[1]) ?? 0,
-        int.tryParse(parts[0]) ?? 0);
+  String get _readNoticeStorageKey =>
+      'pustakaku_admin_notice_read_v1_$_notificationUid';
+
+  Future<void> _loadReadState(String uid) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final ids = preferences.getStringList('pustakaku_admin_notice_read_v1_$uid')
+          ?? const <String>[];
+      if (!mounted || uid != _notificationUid) return;
+      setState(() {
+        _readNoticeIds.addAll(ids);
+        _readStateLoaded = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+
+      setState(() => _readStateLoaded = true);
+    }
+  }
+
+  Future<void> _markNoticesRead(Iterable<_AdminStatusNotice> notices) async {
+    await _readStateFuture;
+    if (!mounted) return;
+    final ids = notices.map((n) => n.id).toSet();
+    if (ids.isEmpty || ids.every(_readNoticeIds.contains)) return;
+    setState(() => _readNoticeIds.addAll(ids));
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setStringList(
+        _readNoticeStorageKey,
+        _readNoticeIds.toList()..sort(),
+      );
+    } catch (_) {
+
+    }
+  }
+
+  void _dismissStatusBanner() {
+    _statusBannerTimer?.cancel();
+    _statusBannerTimer = null;
+    final entry = _statusBanner;
+    _statusBanner = null;
+    entry?.remove();
+    entry?.dispose();
+  }
+
+
+  void _showStatusBanner(_AdminStatusNotice notice) {
+    if (!mounted || _notificationSheetOpen) return;
+    _dismissStatusBanner();
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+    final topInset = MediaQuery.viewPaddingOf(context).top;
+    final entry = OverlayEntry(
+      builder: (overlayContext) => Positioned(
+        top: topInset + 8,
+        left: 12,
+        right: 12,
+        child: Material(
+          elevation: 9,
+          color: Colors.white,
+          shadowColor: Colors.black26,
+          borderRadius: BorderRadius.circular(15),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(15),
+            onTap: () {
+              _dismissStatusBanner();
+              _showAdminNotifications();
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(13),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(notice.icon, color: notice.color, size: 27),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(notice.title, style: const TextStyle(
+                            fontWeight: FontWeight.w700, color: navy,
+                            fontSize: 14)),
+                        const SizedBox(height: 3),
+                        Text(notice.message, maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, height: 1.3)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(Icons.chevron_right, color: Colors.black54, size: 19),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    _statusBanner = entry;
+    overlay.insert(entry);
+    _statusBannerTimer = Timer(const Duration(seconds: 5), _dismissStatusBanner);
+  }
+
+  void _trackAdminStatusChanges(List<LoanRecord> records) {
+    final notices = _noticesFromLoans(records);
+    final ids = notices.map((notice) => notice.id).toSet();
+    final fresh = _noticeFeedInitialized
+        ? notices.where((notice) => !_previousNoticeIds.contains(notice.id)).toList()
+        : <_AdminStatusNotice>[];
+
+    _noticeFeedInitialized = true;
+    _previousNoticeIds = ids;
+    _currentNotices = notices;
+    if (_notificationSheetOpen) {
+      unawaited(_markNoticesRead(notices));
+      return;
+    }
+    if (fresh.isNotEmpty) {
+
+      final latest = fresh.first;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showStatusBanner(latest);
+      });
+    }
   }
 
   void _updateLoans(List<LoanRecord> records) {
     if (!mounted) return;
+    _trackAdminStatusChanges(records);
     setState(() {
       _loanLoading = false;
       _loanFailed = false;
@@ -397,26 +540,171 @@ class _LibraryHomeState extends State<LibraryHome> {
     }
   }
 
-  void _showReminders() {
-    final today = DateTime.now();
-    final reminders = <String>[];
-    for (final loan in loans) {
-      final due = _parseDate(loan.dueDate);
-      if (due == null) continue;
-      final dueDay = DateTime(due.year, due.month, due.day);
-      final todayDay = DateTime(today.year, today.month, today.day);
-      final days = dueDay.difference(todayDay).inDays;
-      final title = loan.book.title;
-      if (days == 2)
-        reminders.add('H-2: $title harus dikembalikan pada ${loan.dueDate}.');
-      if (days == 1)
-        reminders
-            .add('H-1: Besok batas pengembalian $title (${loan.dueDate}).');
-      if (days == 0) reminders.add('Hari ini jatuh tempo pengembalian $title.');
+  List<_AdminStatusNotice> _noticesFromLoans(List<LoanRecord> records) {
+    final notices = <_AdminStatusNotice>[];
+    for (final loan in records) {
+      if (loan.status == LoanStatus.rejected) {
+        notices.add(_AdminStatusNotice(
+          id: '${loan.id}:borrow:rejected',
+          title: 'Peminjaman ditolak',
+          message: 'Pengajuan peminjaman buku "${loan.title}" Anda ditolak admin.',
+          sortAt: loan.updatedAt,
+          icon: Icons.cancel_outlined,
+          color: const Color(0xFFB94343),
+        ));
+      }
+
+      if (loan.status == LoanStatus.approved ||
+          loan.status == LoanStatus.returning ||
+          loan.status == LoanStatus.returned) {
+        notices.add(_AdminStatusNotice(
+          id: '${loan.id}:borrow:approved',
+          title: 'Peminjaman disetujui',
+          message: 'Pengajuan peminjaman buku "${loan.title}" Anda disetujui admin.',
+
+          sortAt: loan.status == LoanStatus.approved
+              ? loan.updatedAt
+              : loan.requestedDate,
+          icon: Icons.check_circle_outline,
+          color: navy,
+        ));
+      }
+
+      if (loan.status == LoanStatus.returned) {
+        notices.add(_AdminStatusNotice(
+          id: '${loan.id}:return:approved',
+          title: 'Pengembalian disetujui',
+          message: 'Pengajuan pengembalian buku "${loan.title}" Anda disetujui admin. Pengembalian telah selesai.',
+          sortAt: loan.updatedAt,
+          icon: Icons.assignment_turned_in_outlined,
+          color: navy,
+        ));
+      }
     }
-    _showNotice(reminders.isEmpty
-        ? 'Belum ada pengingat pengembalian.'
-        : reminders.join('\\n\\n'));
+    notices.sort((a, b) => b.sortAt.compareTo(a.sortAt));
+    return notices;
+  }
+
+  void _showAdminNotifications() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      _showNotice('Silakan masuk kembali untuk melihat notifikasi.');
+      return;
+    }
+    _dismissStatusBanner();
+    _notificationSheetOpen = true;
+    unawaited(_markNoticesRead(_currentNotices));
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: page,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.sizeOf(sheetContext).height * 0.68,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: const [
+                    Text('Notifikasi', style: TextStyle(
+                        fontSize: 22, fontWeight: FontWeight.bold, color: navy)),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: StreamBuilder<List<LoanRecord>>(
+                  stream: _loanRepository.watch(uid: uid),
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return const Center(child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text('Notifikasi gagal dimuat. Periksa koneksi dan izin Firestore.',
+                            textAlign: TextAlign.center),
+                      ));
+                    }
+                    if (!snapshot.hasData) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final notices = _noticesFromLoans(snapshot.data!);
+                    if (notices.isEmpty) {
+                      return const Center(child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.notifications_none, size: 42, color: accent),
+                            SizedBox(height: 12),
+                            Text('Belum ada notifikasi dari admin.',
+                                textAlign: TextAlign.center),
+                          ],
+                        ),
+                      ));
+                    }
+                    return ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+                      itemCount: notices.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) {
+                        final notice = notices[index];
+                        return Card(
+                          color: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: notice.color.withOpacity(0.10),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Icon(notice.icon, color: notice.color),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(notice.title, style: const TextStyle(
+                                          fontWeight: FontWeight.bold, color: navy,
+                                          fontSize: 14)),
+                                      const SizedBox(height: 5),
+                                      Text(notice.message, style: const TextStyle(
+                                          fontSize: 12, height: 1.4)),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ).whenComplete(() {
+      _notificationSheetOpen = false;
+    });
   }
 
   Widget _formReadOnly(String label, String value) => Padding(
@@ -527,10 +815,34 @@ class _LibraryHomeState extends State<LibraryHome> {
         ),
         actions: [
           IconButton(
-            onPressed: _showReminders,
-            icon: const Icon(
-              Icons.notifications_none,
-              color: navy,
+            onPressed: _showAdminNotifications,
+            tooltip: 'Notifikasi',
+            icon: SizedBox(
+              width: 29,
+              height: 29,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  const Align(
+                    alignment: Alignment.center,
+                    child: Icon(Icons.notifications_none, color: navy),
+                  ),
+                  if (_hasUnreadNotice)
+                    Positioned(
+                      left: 4,
+                      top: 1,
+                      child: Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE53935),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 1.5),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ],
@@ -583,4 +895,22 @@ class _LibraryHomeState extends State<LibraryHome> {
       ),
     );
   }
+}
+
+class _AdminStatusNotice {
+  const _AdminStatusNotice({
+    required this.id,
+    required this.title,
+    required this.message,
+    required this.sortAt,
+    required this.icon,
+    required this.color,
+  });
+
+  final String id;
+  final String title;
+  final String message;
+  final DateTime sortAt;
+  final IconData icon;
+  final Color color;
 }
