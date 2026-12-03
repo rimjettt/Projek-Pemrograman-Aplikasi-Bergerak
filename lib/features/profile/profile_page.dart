@@ -92,28 +92,20 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Future<void> _editPhotoFromAvatar() async {
     if (saving || pickingPhoto) return;
-    if (!editing) {
-      nameController.text = displayedName;
-      nimController.text = displayedNim;
-      editedPhotoBase64 = displayedPhotoBase64;
-      setState(() => editing = true);
-    }
-    await _pickProfilePhoto();
-  }
 
-  Future<void> _pickProfilePhoto() async {
     try {
       setState(() => pickingPhoto = true);
+
       final picked = await _imagePicker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 60,
         maxWidth: 400,
         maxHeight: 400,
       );
+
       if (picked == null || !mounted) return;
 
       final bytes = await picked.readAsBytes();
-
       if (bytes.length > 650 * 1024) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -122,14 +114,39 @@ class _ProfilePageState extends State<ProfilePage> {
         );
         return;
       }
-      setState(() => editedPhotoBase64 = base64Encode(bytes));
+
+      final newPhotoBase64 = base64Encode(bytes);
+      final updatedProfile = StudentProfile(
+        name: displayedName,
+        nim: displayedNim,
+        email: widget.profile.email,
+        photoBase64: newPhotoBase64,
+      );
+
+      setState(() => saving = true);
+      await widget.onSave(updatedProfile);
+
+      if (!mounted) return;
+      setState(() {
+        displayedPhotoBase64 = newPhotoBase64;
+        editedPhotoBase64 = newPhotoBase64;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Foto profil berhasil diperbarui.')),
+      );
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Foto gagal dipilih. Coba lagi.')),
+        const SnackBar(content: Text('Foto profil gagal diperbarui.')),
       );
     } finally {
-      if (mounted) setState(() => pickingPhoto = false);
+      if (mounted) {
+        setState(() {
+          pickingPhoto = false;
+          saving = false;
+        });
+      }
     }
   }
 
@@ -149,7 +166,7 @@ class _ProfilePageState extends State<ProfilePage> {
       name: nameController.text.trim(),
       nim: nimController.text.trim(),
       email: widget.profile.email,
-      photoBase64: editedPhotoBase64,
+      photoBase64: displayedPhotoBase64,
     );
 
     setState(() => saving = true);
