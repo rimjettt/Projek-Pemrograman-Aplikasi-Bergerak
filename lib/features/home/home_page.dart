@@ -14,6 +14,9 @@ class HomePage extends StatelessWidget {
   final ValueChanged<String> onSearchChanged;
   final VoidCallback onOpenCatalog;
   final ValueChanged<Book> onSelectBook;
+  final bool suspended;
+  final bool suspendStatusUnavailable;
+  final VoidCallback onOpenSuspendHistory;
 
   const HomePage({
     super.key,
@@ -25,6 +28,9 @@ class HomePage extends StatelessWidget {
     required this.onSearchChanged,
     required this.onOpenCatalog,
     required this.onSelectBook,
+    required this.suspended,
+    required this.suspendStatusUnavailable,
+    required this.onOpenSuspendHistory,
   });
 
   @override
@@ -43,6 +49,29 @@ class HomePage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 14),
+        if (suspended) ...[
+          _suspendBanner(),
+          const SizedBox(height: 14),
+        ] else if (suspendStatusUnavailable) ...[
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline, color: Colors.orange),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Status suspend belum dapat dimuat. Periksa koneksi atau izin akses akun.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
         TextField(
           controller: searchController,
           onChanged: onSearchChanged,
@@ -110,7 +139,7 @@ class HomePage extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           ...books.take(3).map(
-            (book) => BookCard(
+                (book) => BookCard(
               book: book,
               onTap: () => onSelectBook(book),
             ),
@@ -126,13 +155,64 @@ class HomePage extends StatelessWidget {
           ),
           if (results.isEmpty) const Text('Buku tidak ditemukan.'),
           ...results.map(
-            (book) => BookCard(
+                (book) => BookCard(
               book: book,
               onTap: () => onSelectBook(book),
             ),
           ),
         ],
       ],
+    );
+  }
+
+  Widget _suspendBanner() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF1F1),
+        border: Border.all(color: const Color(0xFFF3C5C5)),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: Color(0xFFB42318)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Akun Sedang Ditangguhkan',
+                  style: TextStyle(
+                    color: Color(0xFF9F1D1D),
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Hak peminjaman buku kamu sedang ditangguhkan. Kamu tetap dapat melihat katalog, riwayat, dan mengajukan pengembalian buku.',
+            style: TextStyle(color: Color(0xFF6F2525), fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: onOpenSuspendHistory,
+            icon: const Icon(Icons.history, size: 18),
+            label: const Text('Buka Riwayat Suspend'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF9F1D1D),
+              side: const BorderSide(color: Color(0xFFDDA1A1)),
+            ),
+          ),
+          const Text(
+            'Pada halaman Riwayat, pilih tab Suspend untuk melihat detail.',
+            style: TextStyle(color: Color(0xFF865353), fontSize: 11),
+          ),
+        ],
+      ),
     );
   }
 

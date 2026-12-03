@@ -48,6 +48,11 @@ class _LibraryHomeState extends State<LibraryHome> {
   late final StreamSubscription<List<Book>> _catalogSubscription;
   bool _catalogLoading = true;
   bool _catalogFailed = false;
+  // Status suspend mengikuti dokumen pengguna yang diperbarui admin.
+  late final StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>
+  _suspendSubscription;
+  bool _isSuspended = false;
+  bool _suspendStatusFailed = false;
   final List<Loan> loans = [];
   final List<LoanHistory> histories = [];
   Book? selectedBook;
@@ -61,6 +66,22 @@ class _LibraryHomeState extends State<LibraryHome> {
     homeSearchController = TextEditingController();
     catalogSearchController = TextEditingController();
 
+    final uid = FirebaseAuth.instance.currentUser!.uid;
+    _suspendSubscription = FirebaseFirestore.instance
+        .collection('pengguna')
+        .doc(uid)
+        .snapshots()
+        .listen((snapshot) {
+      if (!mounted) return;
+      setState(() {
+        _isSuspended = snapshot.data()?['suspended'] == true;
+        _suspendStatusFailed = !snapshot.exists;
+      });
+    }, onError: (Object error) {
+      if (!mounted) return;
+      setState(() => _suspendStatusFailed = true);
+    });
+
     _loanSubscription = _loanRepository
         .watch(uid: FirebaseAuth.instance.currentUser!.uid)
         .listen(_updateLoans, onError: (Object error) {
@@ -71,7 +92,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       });
     });
     _catalogSubscription = BookRepository().watchBooks().listen(
-      (catalog) {
+          (catalog) {
         if (!mounted) return;
         setState(() {
           books = catalog;
@@ -98,6 +119,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   void dispose() {
     unawaited(_catalogSubscription.cancel());
     unawaited(_loanSubscription.cancel());
+    unawaited(_suspendSubscription.cancel());
     homeSearchController.dispose();
     catalogSearchController.dispose();
     super.dispose();
@@ -155,12 +177,12 @@ class _LibraryHomeState extends State<LibraryHome> {
             status: record.status.label,
             borrowDate: loanDate(record.requestedDate),
             dueDate:
-                due == null ? 'Ditetapkan setelah disetujui' : loanDate(due),
+            due == null ? 'Ditetapkan setelah disetujui' : loanDate(due),
             borrowerName: record.borrower,
             initialCondition: record.initialCondition,
             initialPhoto: record.initialPhoto?.bytes,
             returnStatus:
-                record.returnedAt == null ? null : record.status.label,
+            record.returnedAt == null ? null : record.status.label,
           ));
         }
         histories.add(LoanHistory(
@@ -188,7 +210,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                 condition: record.returnCondition,
                 notes: record.returnNotes,
                 photoPath:
-                    record.returnPhoto == null ? null : 'Bukti pengembalian',
+                record.returnPhoto == null ? null : 'Bukti pengembalian',
               ));
         }
       }
@@ -224,7 +246,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     XFile? photo;
     final picker = ImagePicker();
     final submission =
-        await showDialog<({String condition, String notes, XFile photo})>(
+    await showDialog<({String condition, String notes, XFile photo})>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
@@ -261,7 +283,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                       IconButton(
                         iconSize: 30,
                         constraints:
-                            const BoxConstraints(minWidth: 48, minHeight: 48),
+                        const BoxConstraints(minWidth: 48, minHeight: 48),
                         tooltip: returnFormVisible
                             ? 'Sembunyikan form pengembalian'
                             : 'Tampilkan form pengembalian',
@@ -285,14 +307,14 @@ class _LibraryHomeState extends State<LibraryHome> {
                         style: TextStyle(fontWeight: FontWeight.bold)),
                     ...['Baik', 'Rusak ringan', 'Rusak berat', 'Hilang']
                         .map((item) => RadioListTile<String>(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(item),
-                              value: item,
-                              groupValue: condition,
-                              onChanged: (value) =>
-                                  setDialogState(() => condition = value),
-                            )),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(item),
+                      value: item,
+                      groupValue: condition,
+                      onChanged: (value) =>
+                          setDialogState(() => condition = value),
+                    )),
                     const SizedBox(height: 8),
                     TextField(
                       controller: notesController,
@@ -301,7 +323,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                       decoration: const InputDecoration(
                           labelText: 'Keterangan tambahan',
                           hintText:
-                              'Jelaskan kondisi buku atau hal yang ingin disampaikan...'),
+                          'Jelaskan kondisi buku atau hal yang ingin disampaikan...'),
                     ),
                     const SizedBox(height: 12),
                     const Text(
@@ -338,10 +360,10 @@ class _LibraryHomeState extends State<LibraryHome> {
               FilledButton(
                 onPressed: condition != null && photo != null
                     ? () => Navigator.pop(dialogContext, (
-                          condition: condition!,
-                          notes: notesController.text.trim(),
-                          photo: photo!
-                        ))
+                condition: condition!,
+                notes: notesController.text.trim(),
+                photo: photo!
+                ))
                     : null,
                 child: const Text('Kirim Pengajuan Pengembalian'),
               ),
@@ -393,16 +415,16 @@ class _LibraryHomeState extends State<LibraryHome> {
   }
 
   Widget _formReadOnly(String label, String value) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label,
-              style: const TextStyle(
-                  fontSize: 12,
-                  color: Color(0xFF555555),
-                  fontWeight: FontWeight.w800)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w500)),
-        ]),
-      );
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label,
+          style: const TextStyle(
+              fontSize: 12,
+              color: Color(0xFF555555),
+              fontWeight: FontWeight.w800)),
+      Text(value, style: const TextStyle(fontWeight: FontWeight.w500)),
+    ]),
+  );
 
   void _selectBook(Book book) {
     setState(() => selectedBook = book);
@@ -427,6 +449,9 @@ class _LibraryHomeState extends State<LibraryHome> {
         onSearchChanged: (value) => setState(() => homeQuery = value),
         onOpenCatalog: () => _changeTab(1),
         onSelectBook: _selectBook,
+        suspended: _isSuspended,
+        suspendStatusUnavailable: _suspendStatusFailed,
+        onOpenSuspendHistory: () => _changeTab(3),
       ),
       CatalogPage(
         books: books,
@@ -455,14 +480,14 @@ class _LibraryHomeState extends State<LibraryHome> {
     final body = detailBook == null
         ? pages[selectedTab]
         : BookDetailPage(
-            book: detailBook,
-            profile: _profile,
-            alreadyApplied: loans.any(
-              (loan) => loan.book.id == detailBook.id,
-            ),
-            onBack: () => setState(() => selectedBook = null),
-            onBorrow: (date) => _submitBorrow(detailBook, date),
-          );
+      book: detailBook,
+      profile: _profile,
+      alreadyApplied: loans.any(
+            (loan) => loan.book.id == detailBook.id,
+      ),
+      onBack: () => setState(() => selectedBook = null),
+      onBorrow: (date) => _submitBorrow(detailBook, date),
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -507,18 +532,18 @@ class _LibraryHomeState extends State<LibraryHome> {
       body: selectedTab <= 1 && _catalogLoading
           ? const Center(child: CircularProgressIndicator())
           : selectedTab <= 1 && _catalogFailed
-              ? const Center(
-                  child: Text(
-                      'Katalog gagal dimuat. Periksa koneksi dan izin Firestore.'))
-              : selectedTab >= 2 &&
-                      selectedTab <= 3 &&
-                      (_loanLoading || _loanFailed)
-                  ? Center(
-                      child: _loanFailed
-                          ? const Text(
-                              'Data pinjaman gagal dimuat. Periksa izin Firestore.')
-                          : const CircularProgressIndicator())
-                  : body,
+          ? const Center(
+          child: Text(
+              'Katalog gagal dimuat. Periksa koneksi dan izin Firestore.'))
+          : selectedTab >= 2 &&
+          selectedTab <= 3 &&
+          (_loanLoading || _loanFailed)
+          ? Center(
+          child: _loanFailed
+              ? const Text(
+              'Data pinjaman gagal dimuat. Periksa izin Firestore.')
+              : const CircularProgressIndicator())
+          : body,
       bottomNavigationBar: NavigationBar(
         selectedIndex: selectedTab,
         onDestinationSelected: _changeTab,

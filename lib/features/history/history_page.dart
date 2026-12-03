@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../core/app_colors.dart';
 import '../../models/loan_history.dart';
 import '../../data/violation_repository.dart';
 
 /// Menu Riwayat tetap satu di bottom navigation.
-/// Di dalamnya terdapat filter: Semua, Peminjaman, dan Pengembalian.
+/// Di dalamnya terdapat filter: Semua, Peminjaman, Pengembalian, dan Suspend.
 class HistoryPage extends StatelessWidget {
   final List<LoanHistory> histories;
 
@@ -22,11 +23,11 @@ class HistoryPage extends StatelessWidget {
   Widget build(BuildContext context) {
     // Data dari LibraryHome sudah diurutkan terbaru lebih dulu.
     final borrowing =
-        histories.where((history) => !_isReturnActivity(history)).toList();
+    histories.where((history) => !_isReturnActivity(history)).toList();
     final returning = histories.where(_isReturnActivity).toList();
 
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -54,10 +55,10 @@ class HistoryPage extends StatelessWidget {
                 labelColor: navy,
                 unselectedLabelColor: Colors.black54,
                 labelStyle: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 10,
                   fontWeight: FontWeight.w600,
                 ),
-                unselectedLabelStyle: const TextStyle(fontSize: 12),
+                unselectedLabelStyle: const TextStyle(fontSize: 10),
                 indicatorSize: TabBarIndicatorSize.tab,
                 dividerColor: Colors.transparent,
                 indicator: BoxDecoration(
@@ -69,6 +70,7 @@ class HistoryPage extends StatelessWidget {
                   Tab(text: 'Semua'),
                   Tab(text: 'Peminjaman'),
                   Tab(text: 'Pengembalian'),
+                  Tab(text: 'Suspend'),
                 ],
               ),
             ),
@@ -89,6 +91,7 @@ class HistoryPage extends StatelessWidget {
                   histories: returning,
                   emptyMessage: 'Belum ada riwayat pengembalian.',
                 ),
+                const _SuspendHistoryTab(),
               ],
             ),
           ),
@@ -147,14 +150,14 @@ class _HistoryList extends StatelessWidget {
       itemBuilder: (context, index) {
         final history = histories[index];
         final isReturn =
-            history.activity.toLowerCase().contains('pengembalian');
+        history.activity.toLowerCase().contains('pengembalian');
         final isCanceled =
-            history.activity.toLowerCase().contains('pembatalan');
+        history.activity.toLowerCase().contains('pembatalan');
         final icon = isReturn
             ? Icons.assignment_return_outlined
             : isCanceled
-                ? Icons.cancel_outlined
-                : Icons.menu_book_outlined;
+            ? Icons.cancel_outlined
+            : Icons.menu_book_outlined;
 
         final status = history.status.toLowerCase();
         final Color statusColor;
@@ -303,4 +306,129 @@ class _FineStatusState extends State<_FineStatus> {
       },
     );
   }
+}
+
+
+/// Riwayat suspend diambil langsung dari koleksi pelanggaran Firestore.
+/// Tidak memakai LocalLibraryStore maupun model dari ZIP lain.
+class _SuspendHistoryTab extends StatelessWidget {
+  const _SuspendHistoryTab();
+
+  @override
+  Widget build(BuildContext context) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      return const Center(child: Text('Silakan masuk kembali untuk melihat riwayat suspend.'));
+    }
+    return StreamBuilder<List<SuspendHistoryRecord>>(
+      stream: ViolationRepository().watchSuspendHistory(uid),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(child: Text('Gagal memuat riwayat suspend. Periksa koneksi atau izin Firestore.'));
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final records = snapshot.data!;
+        if (records.isEmpty) {
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: const [
+              Card(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Column(
+                    children: [
+                      Icon(Icons.verified_user_outlined, color: accent, size: 36),
+                      SizedBox(height: 10),
+                      Text('Belum ada riwayat suspend.', textAlign: TextAlign.center),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+        return ListView.separated(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          itemCount: records.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 8),
+          itemBuilder: (context, index) {
+            final record = records[index];
+            final status = _suspendStatus(record);
+            return Card(
+              color: Colors.white,
+              margin: EdgeInsets.zero,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              child: ListTile(
+                leading: const Icon(Icons.block_outlined, color: Colors.redAccent),
+                title: Text(record.bookTitle, style: const TextStyle(fontWeight: FontWeight.w700, color: navy)),
+                subtitle: Text('${record.reason}\nStatus: $status', maxLines: 3, overflow: TextOverflow.ellipsis),
+                isThreeLine: true,
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (dialogContext) => AlertDialog(
+                    title: const Text('Detail Riwayat Suspend'),
+                    content: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _suspendInfo('Buku', record.bookTitle),
+                          _suspendInfo('Alasan', record.reason),
+                          _suspendInfo('Status', status),
+                          _suspendInfo('Mulai suspend', _suspendDate(record.startedAt)),
+                          _suspendInfo('Durasi', record.durationDays == 0 ? 'Tidak ditentukan' : '${record.durationDays} hari'),
+                          _suspendInfo('Akhir masa suspend', _suspendDate(record.endsAt)),
+                          _suspendInfo('Tanggal dicabut admin', _suspendDate(record.endedAt)),
+                          _suspendInfo('Denda', formatRupiah(record.fineAmount)),
+                          _suspendInfo('Pembayaran', record.fineAmount <= 0 ? 'Tidak ada tagihan' : (record.paidAt == null ? 'Belum lunas' : 'Lunas')),
+                          if (record.fineAmount > 0 && record.paidAt == null)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 8),
+                              child: Text('Pembayaran dilakukan tunai kepada petugas perpustakaan.'),
+                            ),
+                        ],
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(dialogContext).pop(),
+                        child: const Text('Tutup'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+Widget _suspendInfo(String label, String value) => Padding(
+  padding: const EdgeInsets.only(bottom: 10),
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+      const SizedBox(height: 2),
+      Text(value),
+    ],
+  ),
+);
+
+String _suspendDate(DateTime? date) => date == null
+    ? '—'
+    : '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+
+String _suspendStatus(SuspendHistoryRecord record) {
+  if (record.endedAt != null) return 'Dicabut admin';
+  if (record.endsAt != null && !DateTime.now().isBefore(record.endsAt!)) {
+    return 'Masa selesai, menunggu pencabutan admin';
+  }
+  return 'Aktif';
 }

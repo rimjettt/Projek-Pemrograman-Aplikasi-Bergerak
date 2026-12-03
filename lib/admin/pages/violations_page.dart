@@ -24,7 +24,7 @@ class _ViolationsPageState extends State<ViolationsPage> {
   final _violations = ViolationRepository();
   late final _checks = _violations.watch();
   late final _profiles =
-      _db.collection('pengguna').where('peran', isEqualTo: 'user').snapshots();
+  _db.collection('pengguna').where('peran', isEqualTo: 'user').snapshots();
 
   Future<void> _verify(_ViolationRecord violation) async {
     final saved = await showDialog<bool>(
@@ -74,7 +74,7 @@ class _ViolationsPageState extends State<ViolationsPage> {
       context: context,
       builder: (context) => AlertDialog(
         title:
-            Text(suspended ? 'Tangguhkan peminjaman?' : 'Cabut penangguhan?'),
+        Text(suspended ? 'Tangguhkan peminjaman?' : 'Cabut penangguhan?'),
         content: Text(violation.loan.borrower),
         actions: [
           TextButton(
@@ -88,10 +88,13 @@ class _ViolationsPageState extends State<ViolationsPage> {
     );
     if (confirmed != true || !mounted) return;
     try {
-      await _db
-          .collection('pengguna')
-          .doc(violation.loan.uid)
-          .update({'suspended': suspended});
+      await _violations.setSuspended(
+        loanId: violation.loan.id,
+        uid: violation.loan.uid,
+        bookTitle: violation.loan.title,
+        reason: violation.type,
+        suspended: suspended,
+      );
       if (mounted)
         _showMessage(suspended
             ? 'Peminjaman baru ditangguhkan.'
@@ -102,10 +105,10 @@ class _ViolationsPageState extends State<ViolationsPage> {
   }
 
   List<_ViolationRecord> _findViolations(
-    List<LoanRecord> loans,
-    Map<String, ViolationVerification> verifications,
-    Map<String, bool> suspended,
-  ) {
+      List<LoanRecord> loans,
+      Map<String, ViolationVerification> verifications,
+      Map<String, bool> suspended,
+      ) {
     final now = DateTime.now();
     return [
       for (final loan in loans)
@@ -164,7 +167,7 @@ class _ViolationsPageState extends State<ViolationsPage> {
             const AdminPageHeader(
               title: 'Pelanggaran',
               subtitle:
-                  'Tinjau pelanggaran perpustakaan dan kelola status suspend mahasiswa.',
+              'Tinjau pelanggaran perpustakaan dan kelola status suspend mahasiswa.',
             ),
             const SizedBox(height: 20),
             AdminSectionCard(
@@ -172,8 +175,8 @@ class _ViolationsPageState extends State<ViolationsPage> {
               subtitle: '${violations.length} catatan pelanggaran',
               child: violations.isEmpty
                   ? const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Text('Belum ada pelanggaran.'))
+                  padding: EdgeInsets.all(16),
+                  child: Text('Belum ada pelanggaran.'))
                   : _buildViolationTable(violations),
             ),
           ],
@@ -380,7 +383,7 @@ class _VerifyViolationDialogState extends State<_VerifyViolationDialog> {
                 const SizedBox(height: 8),
                 Text(error,
                     style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
+                    TextStyle(color: Theme.of(context).colorScheme.error)),
               ],
             ],
           ),
