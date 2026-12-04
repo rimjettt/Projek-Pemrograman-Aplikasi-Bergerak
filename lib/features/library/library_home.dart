@@ -1,5 +1,4 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -59,9 +58,9 @@ class _LibraryHomeState extends State<LibraryHome> {
   Book? selectedBook;
 
   final Set<String> _readNoticeIds = <String>{};
-  Set<String> _previousNoticeIds = <String>{};
-  List<_AdminStatusNotice> _currentNotices = <_AdminStatusNotice>[];
-  bool _noticeFeedInitialized = false;
+  final _noticeFeed = ValueNotifier<List<_AdminStatusNotice>>(const []);
+  List<_AdminStatusNotice>? _loanNotices;
+  List<_AdminStatusNotice>? _bookNotices;
   bool _readStateLoaded = false;
   bool _notificationSheetOpen = false;
   OverlayEntry? _statusBanner;
@@ -70,7 +69,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   late final String _notificationUid;
 
   bool get _hasUnreadNotice => _readStateLoaded &&
-      _currentNotices.any((notice) => !_readNoticeIds.contains(notice.id));
+      _noticeFeed.value.any((notice) => !_readNoticeIds.contains(notice.id));
 
   late final TextEditingController homeSearchController;
   late final TextEditingController catalogSearchController;
@@ -107,6 +106,7 @@ class _LibraryHomeState extends State<LibraryHome> {
         _loanLoading = false;
         _loanFailed = true;
       });
+      _publishNotices();
     });
     _catalogSubscription = BookRepository().watchBooks().listen(
           (catalog) {
@@ -121,6 +121,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           _catalogLoading = false;
           _catalogFailed = false;
         });
+        _updateBookNotices(catalog);
       },
       onError: (Object error) {
         if (!mounted) return;
@@ -128,6 +129,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           _catalogLoading = false;
           _catalogFailed = true;
         });
+        _publishNotices();
       },
     );
   }
@@ -141,6 +143,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     _statusBanner?.remove();
     _statusBanner?.dispose();
     _statusBanner = null;
+    _noticeFeed.dispose();
     homeSearchController.dispose();
     catalogSearchController.dispose();
     super.dispose();
@@ -182,6 +185,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     }
   }
 
+  // Simpan ID pesan yang sudah dibaca per akun pada perangkat ini.
   Future<void> _markNoticesRead(Iterable<_AdminStatusNotice> notices) async {
     await _readStateFuture;
     if (!mounted) return;
@@ -267,23 +271,46 @@ class _LibraryHomeState extends State<LibraryHome> {
     _statusBannerTimer = Timer(const Duration(seconds: 5), _dismissStatusBanner);
   }
 
-  void _trackAdminStatusChanges(List<LoanRecord> records) {
-    final notices = _noticesFromLoans(records);
-    final ids = notices.map((notice) => notice.id).toSet();
-    final fresh = _noticeFeedInitialized
-        ? notices.where((notice) => !_previousNoticeIds.contains(notice.id)).toList()
-        : <_AdminStatusNotice>[];
+  void _updateBookNotices(List<Book> catalog) {
+    final previous = _bookNotices;
+    final updated = <_AdminStatusNotice>[
+      for (final book in catalog)
+        if (book.createdAt case final createdAt?)
+          _AdminStatusNotice(
+            id: 'book:new:${book.id}',
+            title: 'PustakaKu menambahkan buku baru, check this out!',
+            message: book.title,
+            sortAt: createdAt,
+            icon: Icons.menu_book_outlined,
+            color: navy,
+          ),
+    ];
+    _bookNotices = updated;
+    _publishNotices(previous: previous, updated: updated);
+  }
 
-    _noticeFeedInitialized = true;
-    _previousNoticeIds = ids;
-    _currentNotices = notices;
+  // Gabungkan kabar katalog dan pinjaman ke satu panel dan indikator lonceng.
+  void _publishNotices({
+    List<_AdminStatusNotice>? previous,
+    List<_AdminStatusNotice> updated = const [],
+  }) {
+    final notices = [...?_loanNotices, ...?_bookNotices]
+      ..sort((a, b) => b.sortAt.compareTo(a.sortAt));
+    _noticeFeed.value = notices;
+    setState(() {});
+
     if (_notificationSheetOpen) {
       unawaited(_markNoticesRead(notices));
       return;
     }
-    if (fresh.isNotEmpty) {
-
-      final latest = fresh.first;
+    if (previous == null) return;
+    final previousIds = previous.map((notice) => notice.id).toSet();
+    final freshIds = updated
+        .where((notice) => !previousIds.contains(notice.id))
+        .map((notice) => notice.id)
+        .toSet();
+    if (freshIds.isNotEmpty) {
+      final latest = notices.firstWhere((notice) => freshIds.contains(notice.id));
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _showStatusBanner(latest);
       });
@@ -292,7 +319,9 @@ class _LibraryHomeState extends State<LibraryHome> {
 
   void _updateLoans(List<LoanRecord> records) {
     if (!mounted) return;
-    _trackAdminStatusChanges(records);
+    final previousNotices = _loanNotices;
+    final updatedNotices = _noticesFromLoans(records);
+    _loanNotices = updatedNotices;
     setState(() {
       _loanLoading = false;
       _loanFailed = false;
@@ -363,8 +392,10 @@ class _LibraryHomeState extends State<LibraryHome> {
         }
       }
     });
+    _publishNotices(previous: previousNotices, updated: updatedNotices);
   }
 
+  // Simpan pengajuan lewat repository, lalu buka tab Pinjaman jika berhasil.
   Future<void> _submitBorrow(Book book, DateTime borrowDate) async {
     try {
       await _loanRepository.request(book, _profile.name, borrowDate);
@@ -392,6 +423,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     String? condition;
     bool returnFormVisible = false;
     XFile? photo;
+
     final picker = ImagePicker();
     final submission =
     await showDialog<({String condition, String notes, XFile photo})>(
@@ -540,6 +572,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     }
   }
 
+  // Ubah status pinjaman dari Firestore menjadi pesan untuk mahasiswa.
   List<_AdminStatusNotice> _noticesFromLoans(List<LoanRecord> records) {
     final notices = <_AdminStatusNotice>[];
     for (final loan in records) {
@@ -585,6 +618,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     return notices;
   }
 
+  // Buka panel notifikasi dan tandai pesan yang tersedia sebagai sudah dibaca.
   void _showAdminNotifications() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) {
@@ -593,7 +627,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     }
     _dismissStatusBanner();
     _notificationSheetOpen = true;
-    unawaited(_markNoticesRead(_currentNotices));
+    unawaited(_markNoticesRead(_noticeFeed.value));
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -621,20 +655,19 @@ class _LibraryHomeState extends State<LibraryHome> {
               ),
               const Divider(height: 1),
               Expanded(
-                child: StreamBuilder<List<LoanRecord>>(
-                  stream: _loanRepository.watch(uid: uid),
-                  builder: (context, snapshot) {
-                    if (snapshot.hasError) {
+                child: ValueListenableBuilder<List<_AdminStatusNotice>>(
+                  valueListenable: _noticeFeed,
+                  builder: (context, notices, _) {
+                    if (notices.isEmpty && (_loanFailed || _catalogFailed)) {
                       return const Center(child: Padding(
                         padding: EdgeInsets.all(24),
                         child: Text('Notifikasi gagal dimuat. Periksa koneksi dan izin Firestore.',
                             textAlign: TextAlign.center),
                       ));
                     }
-                    if (!snapshot.hasData) {
+                    if (notices.isEmpty && (_loanLoading || _catalogLoading)) {
                       return const Center(child: CircularProgressIndicator());
                     }
-                    final notices = _noticesFromLoans(snapshot.data!);
                     if (notices.isEmpty) {
                       return const Center(child: Padding(
                         padding: EdgeInsets.all(24),
@@ -723,6 +756,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     setState(() => selectedBook = book);
   }
 
+  // Ganti indeks tab aktif untuk memilih halaman yang ditampilkan.
   void _changeTab(int index) {
     setState(() {
       selectedTab = index;
@@ -827,6 +861,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                     alignment: Alignment.center,
                     child: Icon(Icons.notifications_none, color: navy),
                   ),
+                  // Tampilkan titik merah selama ada pesan yang belum dibaca.
                   if (_hasUnreadNotice)
                     Positioned(
                       left: 4,
@@ -862,6 +897,7 @@ class _LibraryHomeState extends State<LibraryHome> {
               'Data pinjaman gagal dimuat. Periksa izin Firestore.')
               : const CircularProgressIndicator())
           : body,
+      // Hubungkan menu bawah dengan indeks halaman aktif.
       bottomNavigationBar: NavigationBar(
         selectedIndex: selectedTab,
         onDestinationSelected: _changeTab,

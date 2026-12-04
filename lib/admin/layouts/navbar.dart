@@ -157,6 +157,7 @@ class Navbar extends StatelessWidget {
             _NavItem(
               label: page,
               isActive: page == activePage,
+              // Kirim pilihan menu ke layout admin untuk mengganti halaman.
               onTap: () => onPageSelected(page),
             ),
         ],

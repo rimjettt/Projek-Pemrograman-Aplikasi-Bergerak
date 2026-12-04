@@ -122,6 +122,7 @@ class BookDetailPage extends StatelessWidget {
         SizedBox(
           height: 48,
           child: FilledButton(
+            // Tombol pinjam aktif jika stok tersedia dan buku belum diajukan.
             onPressed: book.stock > 0 && !alreadyApplied
                 ? () => _confirmBorrow(context)
                 : null,
@@ -219,6 +220,7 @@ class BookDetailPage extends StatelessWidget {
                 child: const Text('Batal'),
               ),
               FilledButton(
+                // Kembalikan tanggal pilihan saat mahasiswa menekan Kirim Pengajuan.
                 onPressed: () => Navigator.pop(dialogContext, selectedDate),
                 child: const Text('Kirim Pengajuan'),
               ),
@@ -228,6 +230,7 @@ class BookDetailPage extends StatelessWidget {
       ),
     );
 
+    // Teruskan tanggal ke halaman yang menyimpan pengajuan.
     if (confirmed is DateTime) onBorrow(confirmed);
   }
 

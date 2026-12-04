@@ -14,6 +14,7 @@ class Book {
   final Uint8List? coverBytes;
   int stock;
   final int likeCount;
+  final DateTime? createdAt;
 
   Book({
     required this.id,
@@ -28,6 +29,7 @@ class Book {
     required this.description,
     this.condition = 'Baik',
     this.likeCount = 0,
+    this.createdAt,
     this.coverBytes,
   });
 }

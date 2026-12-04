@@ -80,6 +80,7 @@ class LoanRepository {
   CollectionReference<Map<String, dynamic>> get _loans =>
       _db.collection('peminjaman');
 
+  // Dengarkan perubahan Firestore dan batasi hasil ke akun terkait jika UID diisi.
   Stream<List<LoanRecord>> watch({String? uid}) {
     final query = uid == null ? _loans : _loans.where('uid', isEqualTo: uid);
     return query.snapshots().map((snapshot) {
@@ -91,6 +92,7 @@ class LoanRepository {
   DocumentReference<Map<String, dynamic>> _lock(String uid, String bookId) =>
       _db.collection('pinjamanAktif').doc('${uid}_$bookId');
 
+  // Simpan pengajuan dan penanda pinjaman aktif dalam satu transaksi.
   Future<void> request(Book book, String borrower, DateTime date) async {
     final uid = FirebaseAuth.instance.currentUser!.uid;
     final loan = _loans.doc();
@@ -122,6 +124,7 @@ class LoanRepository {
     });
   }
 
+  // Validasi perubahan status sebelum memperbarui pinjaman dalam transaksi.
   Future<void> change(
     String id,
     LoanStatus next, {
@@ -191,6 +194,7 @@ class LoanRepository {
           'returnRequestedAt': FieldValue.serverTimestamp(),
         });
       }
+      // Simpan status yang akan diterima oleh listener Firestore.
       tx.update(ref, changes);
       if (const {LoanStatus.cancelled, LoanStatus.rejected, LoanStatus.returned}
           .contains(next)) {

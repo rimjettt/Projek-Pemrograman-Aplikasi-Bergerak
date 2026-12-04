@@ -17,6 +17,7 @@ class BookRepository {
           category: data['category'] as String,
           stock: data['stock'] as int,
           likeCount: data['likeCount'] as int? ?? 0,
+          createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
           condition: data['condition'] as String? ?? 'Baik',
           year: data['year'] as String? ?? '',
           publisher: data['publisher'] as String? ?? '',
@@ -43,7 +44,12 @@ class BookRepository {
       'coverUrl': book.coverUrl,
       'cover': book.coverBytes == null ? null : Blob(book.coverBytes!),
     };
-    if (book.id.isEmpty) return _collection.doc().set(data);
+    if (book.id.isEmpty) {
+      return _collection.doc().set({
+        ...data,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    }
     return _collection.doc(book.id).update(data);
   }
 
